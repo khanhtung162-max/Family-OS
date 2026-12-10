@@ -189,5 +189,29 @@
   }
 
   restore();
-  window.FOAuth = { isConfigured, getSession, signIn, signOut, checkRole, pickDriveFile, downloadDriveFile, loadScript };
+  // ---------- Xuất file Google (Doc/Sheet) — file Google không tải được bằng alt=media ----------
+  async function exportDriveFile(fileId, mimeType){
+    const token = requireToken();
+    const res = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}/export?mimeType=${encodeURIComponent(mimeType)}`, {
+      headers: { Authorization: 'Bearer ' + token }
+    });
+    if (!res.ok){
+      let msg = 'HTTP ' + res.status;
+      try { const j = await res.json(); msg = (j.error && j.error.message) || msg; } catch(e){}
+      if (res.status === 401) msg = 'Phiên Google hết hạn — đăng nhập lại. (' + msg + ')';
+      if (res.status === 403 || res.status === 404) msg = 'Không xuất được file — kiểm tra quyền đọc, hoặc file quá lớn (giới hạn xuất 10 MB). (' + msg + ')';
+      throw new Error(msg);
+    }
+    return res.arrayBuffer();
+  }
+
+  // Google Doc -> chữ. Ưu tiên Markdown để giữ cấu trúc bảng; không được thì lấy chữ thuần.
+  async function exportGoogleDocText(fileId){
+    let buf;
+    try { buf = await exportDriveFile(fileId, 'text/markdown'); }
+    catch(e){ buf = await exportDriveFile(fileId, 'text/plain'); }
+    return new TextDecoder('utf-8').decode(buf);
+  }
+
+  window.FOAuth = { isConfigured, getSession, signIn, signOut, checkRole, pickDriveFile, downloadDriveFile, exportDriveFile, exportGoogleDocText, loadScript };
 })();
