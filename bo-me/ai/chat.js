@@ -554,14 +554,23 @@ function aiHandleKeydown(event){
   }
 }
 
+// Lượt gửi đang chạy (để hiện đồng hồ chờ và cho phép bấm "Dừng"). null = không có lượt nào đang chạy.
+let aiRun = null;
+function aiStop(){ if (aiRun){ aiRun.cancelled = true; aiRun.ctl.abort(); } }
+
 // Gọi AI 1 lần (theo nhà cung cấp + model đang chọn), có timeout riêng. Trả về { ok, status, data, ms } hoặc ném lỗi (mạng/timeout).
 // data luôn ở dạng Gemini (candidates/usageMetadata) nếu ok; nếu lỗi thì data.error.message.
 async function aiCallOnce(apiKey, contents, thinkingLevel, prov, model){
   const controller = new AbortController();
   // Có PDF đính kèm thì AI đọc lâu hơn -> thời gian chờ dài hơn (Gemini: 180 giây có PDF / 45 giây không PDF, như trước)
   const hasFile = contents.some(c => c.parts.some(p => p.inline_data));
-  const timeoutId = setTimeout(() => controller.abort(), hasFile ? prov.timeoutFile : prov.timeoutText);
+  const limitMs = hasFile ? prov.timeoutFile : prov.timeoutText;
+  const timeoutId = setTimeout(() => controller.abort(), limitMs);
   const t0 = performance.now();
+  if (aiRun){
+    aiRun.phase = 'call'; aiRun.callStart = Date.now(); aiRun.limitMs = limitMs;
+    if (aiRun.cancelled) controller.abort(); else aiRun.ctl.signal.addEventListener('abort', () => controller.abort(), { once: true });
+  }
   try {
     const req = prov.request(apiKey, model, contents, thinkingLevel);
     const res = await fetch(req.url, { method: 'POST', headers: req.headers, body: JSON.stringify(req.body), signal: controller.signal });
@@ -590,6 +599,7 @@ async function aiCallWithRetry(apiKey, contents, onRetryNotice, prov = aiProv(),
   let lastResult = null;
 
   for (let attempt = 0; attempt <= delays.length; attempt++){
+    if (aiRun){ aiRun.attempt = attempt + 1; aiRun.total = delays.length + 1; }
     lastResult = await aiCallOnce(apiKey, contents, aiThinkingLevelNow(), prov, model);
     if (lastResult.ok) return lastResult;
 
@@ -604,7 +614,12 @@ async function aiCallWithRetry(apiKey, contents, onRetryNotice, prov = aiProv(),
 
     const waitSec = delays[attempt] / 1000;
     if (onRetryNotice) onRetryNotice(attempt + 1, delays.length, waitSec);
-    await sleep(delays[attempt]);
+    if (aiRun){ aiRun.phase = 'wait'; aiRun.waitUntil = Date.now() + delays[attempt]; }
+    const until = Date.now() + delays[attempt];
+    while (Date.now() < until){
+      if (aiRun && aiRun.cancelled){ const e = new Error('cancelled'); e.name = 'AbortError'; throw e; }
+      await sleep(200);
+    }
   }
   return lastResult;
 }
@@ -646,6 +661,7 @@ function aiFinishHint(finish){
 }
 
 async function aiSend(){
+  if (aiRun) return;   // đang có một lượt chạy — phím Enter không được gửi chồng
   const keyEl = document.getElementById('aiApiKey');
   const inputEl = document.getElementById('aiInput');
   const apiKey = keyEl.value.trim();
@@ -677,9 +693,23 @@ async function aiSend(){
   aiPushTurn({ role: 'user', userText, attachLabel });
   inputEl.value = '';
   const btn = document.getElementById('aiSendBtn');
-  btn.disabled = true; btn.textContent = 'Đang gửi...';
-
   const thinkingEl = aiAppendMsg('model', '<i>Đang chờ ' + prov.short + ' phản hồi...</i>');
+  aiRun = { ctl: new AbortController(), cancelled: false, phase: 'call', attempt: 1, total: 4, callStart: Date.now(), start: Date.now(), limitMs: 0, waitUntil: 0 };
+  btn.disabled = false; btn.textContent = 'Dừng'; btn.onclick = aiStop;
+  const tick = () => {
+    if (!aiRun) return;
+    const total = Math.round((Date.now() - aiRun.start) / 1000);
+    if (aiRun.phase === 'wait'){
+      const left = Math.max(0, Math.ceil((aiRun.waitUntil - Date.now()) / 1000));
+      thinkingEl.innerHTML = `<i>${prov.short} đang quá tải — thử lại lần ${aiRun.attempt + 1}/${aiRun.total} sau ${left} giây... (đã chờ ${total} giây)</i>`;
+    } else {
+      const sec = Math.round((Date.now() - aiRun.callStart) / 1000), lim = Math.round(aiRun.limitMs / 1000);
+      thinkingEl.innerHTML = `<i>Đang chờ ${prov.short} phản hồi... ${sec} giây${lim ? ' (tối đa ' + lim + ')' : ''}${aiRun.attempt > 1 ? ' · lần thử ' + aiRun.attempt + '/' + aiRun.total : ''}</i>`
+        + (sec >= 60 ? `<div style="font-size:11.5px;color:var(--muted);margin-top:4px;">Chờ lâu bất thường — ${prov.company} có thể đang nghẽn. Bấm "Dừng" để huỷ rồi thử lại sau, hoặc đổi model.</div>` : '');
+    }
+  };
+  tick();
+  const tickTimer = setInterval(tick, 1000);
 
   // Gửi kèm toàn bộ lịch sử hội thoại trước đó (của phiên đang mở) để giữ ngữ cảnh nhiều lượt, giống chat thông thường
   // PDF đính kèm được gửi lại ở lượt MỚI NHẤT mỗi lần (lịch sử cũ chỉ giữ chữ) — Gemini luôn thấy tài liệu
@@ -702,9 +732,8 @@ async function aiSend(){
 
   try {
     const levelAtSend = aiThinkingChoice();   // mức đang chọn lúc bấm Gửi (đổi ô chọn trong lúc chờ không làm sai dòng đo)
-    const { ok, status, data, ms } = await aiCallWithRetry(apiKey, contents, (soLan, tongSoLan, giay) => {
-      thinkingEl.innerHTML = `<i>${prov.short} đang quá tải — tự động thử lại lần ${soLan}/${tongSoLan} sau ${giay} giây...</i>`;
-    }, prov, modelAtSend);
+    const { ok, status, data, ms } = await aiCallWithRetry(apiKey, contents, null, prov, modelAtSend);
+    clearInterval(tickTimer);
 
     if (!ok){
       const msg = (data && data.error && data.error.message) || `Lỗi HTTP ${status}`;
@@ -755,14 +784,19 @@ async function aiSend(){
 
   } catch(err){
     thinkingEl.className = 'ai-msg error';
-    if (err.name === 'AbortError'){
+    if (err.name === 'AbortError' && aiRun && aiRun.cancelled){
+      thinkingEl.className = 'ai-msg';
+      thinkingEl.innerHTML = `<b>Đã dừng theo yêu cầu</b> sau ${Math.round((Date.now() - aiRun.start) / 1000)} giây. Có thể gửi lại ngay, hoặc đổi model rồi gửi.`;
+    } else if (err.name === 'AbortError'){
       thinkingEl.innerHTML = `<b>Chờ quá lâu (${(pdfs.length ? prov.timeoutFile : prov.timeoutText) / 1000} giây) không thấy ${prov.short} trả lời — đã huỷ.</b> Có thể do mạng đang chặn kết nối tới ${prov.company} (hay gặp ở mạng công ty/trường học), hoặc yêu cầu quá nhiều câu cùng lúc. Thử lại với mạng khác hoặc yêu cầu ít câu hơn.`;
     } else {
       thinkingEl.innerHTML = `<b>Không kết nối được tới ${prov.short}.</b> Kiểm tra lại mạng internet, hoặc thử lại sau ít phút.${prov.tested ? '' : ' Nếu mạng vẫn ổn và key đúng mà vẫn báo "Failed to fetch" thì có thể hãng này chặn gọi thẳng từ trình duyệt (lỗi CORS) — khi đó cần máy chủ trung gian, báo Tùng.'}<div style="font-size:11px;color:var(--muted);margin-top:6px;">(Nguyên văn: ${escapeHtml(err.message)})</div>`;
     }
     aiPushTurn({ role: 'model', rawText: '', errorHtml: thinkingEl.innerHTML });
   } finally {
-    btn.disabled = false; btn.textContent = 'Gửi';
+    clearInterval(tickTimer);
+    aiRun = null;
+    btn.disabled = false; btn.textContent = 'Gửi'; btn.onclick = () => aiSend();
   }
 }
 
