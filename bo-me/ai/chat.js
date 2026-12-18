@@ -1,4 +1,4 @@
-// [module] ai/chat.js — Trợ lý AI › chat với Gemini: GEMINI_MODEL, gọi API (aiCallGeminiOnce/WithRetry), phiên chat, lưu hội thoại, bảng quiz.
+// [module] ai/chat.js — Trợ lý AI › chat với AI: nhiều nhà cung cấp (AI_PROVIDERS: Gemini, Claude, GPT, DeepSeek), gọi API (aiCallOnce/WithRetry), phiên chat, lưu hội thoại, bảng quiz.
 // [module] Tách nguyên văn từ bo-me.html (commit 4a9adbb, 10/12/2026), dòng 5672–6065. Không đổi nội dung.
 // ============================================================
 // 8. TRỢ LÝ AI — chat trực tiếp với Gemini (structured output JSON) để soạn quiz mới
@@ -7,7 +7,8 @@
 //    API key: dán mỗi lần dùng, không lưu (biến JS, mất khi đóng/tải lại tab), gọi thẳng
 //    từ trình duyệt tới Gemini, không qua server trung gian nào của Family OS.
 // ============================================================
-// Model: Gemini 4 Hydrogen (đổi từ "gemini-3.5-flash-lite" ngày 18/12/2026).
+// Model mặc định: Gemini 4 Hydrogen (đổi từ "gemini-3.5-flash-lite" ngày 18/12/2026). Đổi nhà cung cấp/model ở ô chọn đầu cột "Đầu vào".
+// CHỈ Gemini đã được thử với API thật. Claude/GPT/DeepSeek viết theo tài liệu chính thức nhưng CHƯA thử với key thật (xem AI_PROVIDERS).
 // Hạn mức free của Hydrogen KHÁC các bản Flash cũ — xem số thật của tài khoản tại aistudio.google.com/rate-limit.
 // Muốn quay lại bản cũ (500 request/ngày): đổi thành "gemini-3.5-flash-lite" VÀ chọn "Mặc định model (không gửi)" ở ô Mức suy nghĩ.
 const GEMINI_MODEL = "gemini-4-hydrogen";
@@ -16,9 +17,11 @@ const GEMINI_MODEL = "gemini-4-hydrogen";
 // Hydrogen BỎ QUA temperature / top_p / top_k nên app không gửi các tham số này.
 const GEMINI_THINKING_LEVEL_DEFAULT = "HIGH";   // mức chọn sẵn khi chưa có lựa chọn đã lưu, hoặc khi ô chọn không có trong trang
 const AI_THINKING_STORAGE_KEY = 'familyos_ai_thinking_level';
+const AI_CHAT_BUILD = '18/12/2026 · nhiều nhà cung cấp';   // đổi chuỗi này mỗi lần sửa chat.js
 let aiThinkingLower = false; // tự chuyển true nếu API chỉ nhận chữ thường ("high") thay vì chữ HOA ("HIGH")
 // Lựa chọn hiện tại trên ô chọn (null = không gửi).
 function aiThinkingChoice(){
+  if (aiProviderId() !== 'gemini') return null;   // mức suy nghĩ chỉ áp dụng cho Gemini
   const el = document.getElementById('aiThinkingSel');
   const v = el ? el.value : GEMINI_THINKING_LEVEL_DEFAULT;
   return v || null;
@@ -45,6 +48,10 @@ function aiMountThinkingSel(){
   });
   sel.value = GEMINI_THINKING_LEVEL_DEFAULT;
   label.appendChild(sel);
+  const ver = document.createElement('span');
+  ver.style.cssText = 'font-size:11px;color:var(--muted);margin-left:6px;';
+  ver.textContent = 'chat.js ' + AI_CHAT_BUILD;   // nhìn nhãn này để biết trang đang chạy bản chat.js nào
+  label.appendChild(ver);
   row.insertBefore(label, row.firstChild);
 }
 // Khôi phục lựa chọn đã lưu (chỉ là tiện ích nhỏ cho từng người dùng, không lưu gì nhạy cảm).
@@ -64,6 +71,246 @@ function aiOnThinkingChange(){
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', aiInitThinkingSel);
 else aiInitThinkingSel();
+
+// ============================================================
+// NHIỀU NHÀ CUNG CẤP AI — ô chọn "Nhà cung cấp / Model" ở đầu cột "Đầu vào".
+// Mỗi nhà cung cấp có 1 "bộ nối" gồm: request() dựng yêu cầu theo đúng tài liệu của hãng, và toGemini() đổi câu trả lời
+// về dạng chung (giống Gemini) để phần còn lại của app (bảng quiz, dòng đo, xuất CSV) không phải đổi.
+// QUAN TRỌNG:
+//  - CHỈ Gemini đã chạy thật. Claude / GPT / DeepSeek: tested:false = viết theo tài liệu chính thức, CHƯA thử với key thật.
+//  - App gọi API thẳng từ trình duyệt (không có máy chủ trung gian). Hãng nào chặn kiểu gọi này (lỗi CORS) thì sẽ báo "Failed to fetch".
+//  - Key KHÔNG được lưu. Đổi nhà cung cấp thì ô key tự xoá để không gửi nhầm key của hãng này sang hãng khác.
+// Thêm hãng mới: thêm 1 mục vào AI_PROVIDERS (label, short, company, host, keyLabel, models, files, timeouts, request, toGemini).
+// ============================================================
+const AI_PROVIDER_STORAGE_KEY = 'familyos_ai_provider';
+const AI_MODEL_STORAGE_PREFIX = 'familyos_ai_model_';
+const AI_CUSTOM_MODEL = '__custom__';
+
+// Đổi schema kiểu Gemini (type: "OBJECT") sang JSON Schema chuẩn (type: "object") cho Claude / GPT / DeepSeek.
+function aiSchemaToJson(x){
+  if (Array.isArray(x)) return x.map(aiSchemaToJson);
+  if (x && typeof x === 'object'){
+    const o = {};
+    for (const [k, v] of Object.entries(x)) o[k] = (k === 'type' && typeof v === 'string') ? v.toLowerCase() : aiSchemaToJson(v);
+    return o;
+  }
+  return x;
+}
+// contents dạng Gemini [{role:'user'|'model', parts:[{text}|{inline_data:{mime_type,data}}]}] -> messages kiểu OpenAI (GPT, DeepSeek)
+function aiToChatMessages(contents, allowFiles){
+  let n = 0;
+  return contents.map(c => {
+    if (c.role === 'model') return { role: 'assistant', content: c.parts.map(p => p.text || '').join('') };
+    const parts = c.parts.map(p => p.inline_data
+      ? { type: 'file', file: { filename: 'tai-lieu-' + (++n) + '.pdf', file_data: 'data:' + p.inline_data.mime_type + ';base64,' + p.inline_data.data } }
+      : { type: 'text', text: p.text || '' });
+    return { role: 'user', content: allowFiles ? parts : parts.map(p => p.text || '').join('') };
+  });
+}
+function aiFromChatCompletions(d){
+  const ch = (d && d.choices && d.choices[0]) || {};
+  const msg = ch.message || {};
+  const text = typeof msg.content === 'string' ? msg.content : (Array.isArray(msg.content) ? msg.content.map(p => (p && p.text) || '').join('') : '');
+  const fr = ch.finish_reason;
+  const finish = (!fr || fr === 'stop' || fr === 'tool_calls') ? 'STOP' : (fr === 'length' ? 'MAX_TOKENS' : String(fr).toUpperCase());
+  const u = (d && d.usage) || {};
+  const reason = u.completion_tokens_details && u.completion_tokens_details.reasoning_tokens;
+  const hasR = typeof reason === 'number' && reason > 0;
+  return {
+    candidates: [{ content: { parts: text ? [{ text }] : [] }, finishReason: finish }],
+    usageMetadata: {
+      promptTokenCount: u.prompt_tokens,
+      thoughtsTokenCount: hasR ? reason : undefined,
+      candidatesTokenCount: typeof u.completion_tokens === 'number' ? u.completion_tokens - (hasR ? reason : 0) : undefined
+    }
+  };
+}
+
+const AI_PROVIDERS = {
+  gemini: {
+    label: 'Google Gemini', short: 'Gemini', company: 'Google', host: 'generativelanguage.googleapis.com', tested: true,
+    keyLabel: 'Gemini API key', keyPlaceholder: 'AIzaSy...',
+    models: [GEMINI_MODEL, 'gemini-3.5-flash-lite'],
+    files: true, timeoutFile: 90000, timeoutText: 45000,
+    request(apiKey, model, contents, level){
+      return {
+        url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
+        headers: { 'Content-Type': 'application/json' },
+        body: { contents, generationConfig: { responseMimeType: "application/json", responseSchema: AI_QUIZ_SCHEMA, ...(level ? { thinkingConfig: { thinkingLevel: level } } : {}) } }
+      };
+    },
+    toGemini: d => d
+  },
+  anthropic: {
+    label: 'Anthropic Claude', short: 'Claude', company: 'Anthropic', host: 'api.anthropic.com', tested: false,
+    keyLabel: 'Anthropic (Claude) API key', keyPlaceholder: 'sk-ant-...',
+    models: ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5', 'claude-fable-5-2'],
+    files: true, timeoutFile: 150000, timeoutText: 90000,
+    request(apiKey, model, contents){
+      const messages = contents.map(c => ({
+        role: c.role === 'model' ? 'assistant' : 'user',
+        content: c.parts.map(p => p.inline_data
+          ? { type: 'document', source: { type: 'base64', media_type: p.inline_data.mime_type, data: p.inline_data.data } }
+          : { type: 'text', text: p.text || '' })
+      }));
+      return {
+        url: 'https://api.anthropic.com/v1/messages',
+        headers: {
+          'content-type': 'application/json', 'x-api-key': apiKey, 'anthropic-version': '2023-06-01',
+          'anthropic-dangerous-direct-browser-access': 'true'   // bắt buộc khi gọi thẳng từ trình duyệt
+        },
+        body: {
+          model, max_tokens: 16000, messages,
+          // Ép Claude trả đúng schema qua "tool" bắt buộc (cách ổn định nhất để có JSON có cấu trúc)
+          tools: [{ name: 'ghi_cau_hoi', description: 'Ghi danh sách câu hỏi trắc nghiệm đã soạn đúng theo schema.', input_schema: aiSchemaToJson(AI_QUIZ_SCHEMA) }],
+          tool_choice: { type: 'tool', name: 'ghi_cau_hoi' }
+        }
+      };
+    },
+    toGemini(d){
+      const blocks = Array.isArray(d && d.content) ? d.content : [];
+      const tool = blocks.find(b => b && b.type === 'tool_use');
+      const text = tool ? JSON.stringify(tool.input || {}) : blocks.filter(b => b && b.type === 'text').map(b => b.text).join('');
+      const sr = d && d.stop_reason;
+      const finish = (!sr || sr === 'end_turn' || sr === 'tool_use' || sr === 'stop_sequence') ? 'STOP' : (sr === 'max_tokens' ? 'MAX_TOKENS' : String(sr).toUpperCase());
+      const u = (d && d.usage) || {};
+      const inTok = [u.input_tokens, u.cache_read_input_tokens, u.cache_creation_input_tokens].filter(x => typeof x === 'number');
+      return {
+        candidates: [{ content: { parts: text ? [{ text }] : [] }, finishReason: finish }],
+        usageMetadata: { promptTokenCount: inTok.length ? inTok.reduce((a, b) => a + b, 0) : undefined, candidatesTokenCount: u.output_tokens }
+      };
+    }
+  },
+  openai: {
+    label: 'OpenAI GPT', short: 'GPT', company: 'OpenAI', host: 'api.openai.com', tested: false,
+    keyLabel: 'OpenAI API key', keyPlaceholder: 'sk-...',
+    models: ['gpt-4.1'],
+    files: true, timeoutFile: 150000, timeoutText: 90000,
+    request(apiKey, model, contents){
+      return {
+        url: 'https://api.openai.com/v1/chat/completions',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + apiKey },
+        body: {
+          model, messages: aiToChatMessages(contents, true),
+          response_format: { type: 'json_schema', json_schema: { name: 'quiz', schema: aiSchemaToJson(AI_QUIZ_SCHEMA), strict: false } }
+        }
+      };
+    },
+    toGemini: aiFromChatCompletions
+  },
+  deepseek: {
+    label: 'DeepSeek', short: 'DeepSeek', company: 'DeepSeek', host: 'api.deepseek.com', tested: false,
+    keyLabel: 'DeepSeek API key', keyPlaceholder: 'sk-...',
+    models: ['deepseek-flash', 'deepseek-v4-pro'],
+    files: false,   // API chat của DeepSeek chỉ nhận chữ: KHÔNG gửi được PDF đính kèm (SGK dạng ảnh quét cũng không đọc được)
+    timeoutFile: 90000, timeoutText: 90000,
+    request(apiKey, model, contents){
+      const sys = 'Chỉ trả về DUY NHẤT một đối tượng JSON hợp lệ (json), không thêm chữ nào ngoài JSON, đúng schema sau:\n' + JSON.stringify(aiSchemaToJson(AI_QUIZ_SCHEMA));
+      return {
+        url: 'https://api.deepseek.com/chat/completions',
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + apiKey },
+        body: { model, messages: [{ role: 'system', content: sys }, ...aiToChatMessages(contents, false)], response_format: { type: 'json_object' } }
+      };
+    },
+    toGemini: aiFromChatCompletions
+  }
+};
+
+function aiProviderId(){
+  const el = document.getElementById('aiProviderSel');
+  return (el && AI_PROVIDERS[el.value]) ? el.value : 'gemini';
+}
+function aiProv(){ return AI_PROVIDERS[aiProviderId()]; }
+function aiModelNow(){
+  const prov = aiProv();
+  const el = document.getElementById('aiModelSel');
+  if (!el) return prov.models[0];
+  if (el.value === AI_CUSTOM_MODEL){
+    const c = document.getElementById('aiModelCustom');
+    return (c && c.value.trim()) || '';
+  }
+  return el.value || prov.models[0];
+}
+function aiStoreGet(k){ try { return localStorage.getItem(k); } catch(e){ return null; } }
+function aiStoreSet(k, v){ try { localStorage.setItem(k, v); } catch(e){} }
+
+function aiMountProviderBar(){
+  if (document.getElementById('aiProviderSel')) return;
+  const keybar = document.querySelector('#panel-assistant .ai-keybar');
+  if (!keybar) return;
+  const st = 'font-size:12px;padding:4px 8px;border:1px solid var(--line);border-radius:8px;background:var(--paper);max-width:100%;font-family:inherit;';
+  const bar = document.createElement('div');
+  bar.id = 'aiProviderBar';
+  bar.style.cssText = 'display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-bottom:8px;';
+  const pSel = document.createElement('select'); pSel.id = 'aiProviderSel'; pSel.style.cssText = st; pSel.title = 'Nhà cung cấp AI';
+  Object.entries(AI_PROVIDERS).forEach(([id, p]) => {
+    const o = document.createElement('option'); o.value = id; o.textContent = p.label + (p.tested ? '' : ' (chưa thử thật)'); pSel.appendChild(o);
+  });
+  const mSel = document.createElement('select'); mSel.id = 'aiModelSel'; mSel.style.cssText = st; mSel.title = 'Model';
+  const mCus = document.createElement('input'); mCus.id = 'aiModelCustom'; mCus.type = 'text'; mCus.placeholder = 'gõ mã model'; mCus.style.cssText = st + 'width:170px;display:none;';
+  pSel.addEventListener('change', aiOnProviderChange);
+  mSel.addEventListener('change', aiOnModelChange);
+  mCus.addEventListener('input', aiOnModelChange);
+  bar.appendChild(pSel); bar.appendChild(mSel); bar.appendChild(mCus);
+  keybar.insertBefore(bar, keybar.firstChild);
+}
+function aiFillModelSel(pid, wanted){
+  const prov = AI_PROVIDERS[pid];
+  const mSel = document.getElementById('aiModelSel'), mCus = document.getElementById('aiModelCustom');
+  if (!mSel) return;
+  mSel.innerHTML = '';
+  prov.models.forEach(m => { const o = document.createElement('option'); o.value = m; o.textContent = m; mSel.appendChild(o); });
+  const oc = document.createElement('option'); oc.value = AI_CUSTOM_MODEL; oc.textContent = 'Khác… (gõ mã model)'; mSel.appendChild(oc);
+  if (wanted && prov.models.includes(wanted)) { mSel.value = wanted; if (mCus) mCus.value = ''; }
+  else if (wanted) { mSel.value = AI_CUSTOM_MODEL; if (mCus) mCus.value = wanted; }
+  else { mSel.value = prov.models[0]; if (mCus) mCus.value = ''; }
+}
+function aiRefreshProviderUI(){
+  const prov = aiProv(), isG = prov === AI_PROVIDERS.gemini;
+  const mSel = document.getElementById('aiModelSel'), mCus = document.getElementById('aiModelCustom');
+  if (mCus && mSel) mCus.style.display = (mSel.value === AI_CUSTOM_MODEL) ? '' : 'none';
+  const lab = document.querySelector('#panel-assistant .ai-keybar label[for="aiApiKey"]');
+  if (lab){
+    if (!lab.dataset.orig) lab.dataset.orig = lab.textContent;
+    lab.textContent = isG ? lab.dataset.orig : prov.keyLabel + ' (dán mỗi lần dùng — không được lưu lại, mất khi đóng tab)';
+  }
+  const key = document.getElementById('aiApiKey');
+  if (key){ if (!key.dataset.orig) key.dataset.orig = key.placeholder; key.placeholder = isG ? key.dataset.orig : prov.keyPlaceholder; }
+  const note = document.querySelector('#panel-assistant .ai-keybar .note');
+  if (note){
+    if (!note.dataset.orig) note.dataset.orig = note.textContent;
+    note.textContent = isG ? note.dataset.orig
+      : 'Key chỉ được gửi thẳng tới ' + prov.host + ' từ chính trình duyệt này, không qua máy chủ nào của Family OS. Đổi nhà cung cấp thì ô key tự xoá để key không bị gửi nhầm sang hãng khác. '
+        + (prov.tested ? '' : 'Bộ nối này viết theo tài liệu của hãng nhưng CHƯA thử với key thật — nếu lỗi, chụp lỗi báo Tùng. ')
+        + (prov.files ? '' : 'Hãng này không nhận file PDF đính kèm.');
+  }
+  const ts = document.getElementById('aiThinkingSel');   // mức suy nghĩ chỉ dành cho Gemini
+  if (ts){ const w = ts.closest('label') || ts; w.style.display = isG ? (w.tagName === 'LABEL' ? 'flex' : '') : 'none'; }
+}
+function aiInitProviderBar(){
+  aiMountProviderBar();
+  const pSel = document.getElementById('aiProviderSel');
+  if (!pSel) return;
+  const savedP = aiStoreGet(AI_PROVIDER_STORAGE_KEY);
+  if (savedP && AI_PROVIDERS[savedP]) pSel.value = savedP;
+  aiFillModelSel(pSel.value, aiStoreGet(AI_MODEL_STORAGE_PREFIX + pSel.value));
+  aiRefreshProviderUI();
+}
+function aiOnProviderChange(){
+  const pSel = document.getElementById('aiProviderSel');
+  const key = document.getElementById('aiApiKey');
+  if (key) key.value = '';   // xoá key: tránh gửi nhầm key của hãng này sang hãng khác
+  aiStoreSet(AI_PROVIDER_STORAGE_KEY, pSel.value);
+  aiFillModelSel(pSel.value, aiStoreGet(AI_MODEL_STORAGE_PREFIX + pSel.value));
+  aiRefreshProviderUI();
+}
+function aiOnModelChange(){
+  const m = aiModelNow();
+  if (m) aiStoreSet(AI_MODEL_STORAGE_PREFIX + aiProviderId(), m);
+  aiRefreshProviderUI();
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', aiInitProviderBar);
+else aiInitProviderBar();
 const AI_STORAGE_KEY = 'familyos_ai_sessions_' + (getAuthParamsFromUrl().nha || 'unknown');
 const AI_MAX_TURNS_PER_SESSION = 50; // 1 lượt = 1 tin (user hoặc model). Đủ 50 thì tự mở phiên mới.
 
@@ -215,29 +462,33 @@ function escapeHtml(s){
   return String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 }
 
-// Dịch nhanh các lỗi Gemini thường gặp sang tiếng Việt cho người không rành tiếng Anh.
+// Dịch nhanh các lỗi thường gặp (Gemini/Claude/GPT/DeepSeek) sang tiếng Việt cho người không rành tiếng Anh.
 // Lỗi lạ/hiếm gặp: vẫn hiện nguyên văn tiếng Anh kèm gợi ý chung, không tự bịa cách dịch để tránh giấu mất thông tin quan trọng.
 function aiTranslateError(rawMsg){
   const m = String(rawMsg || '');
   const low = m.toLowerCase();
 
+  const who = aiProv().short;
   if (low.includes('high demand') || low.includes('overloaded') || low.includes('unavailable')) {
-    return { vi: 'Gemini đang quá tải tạm thời (nhiều người dùng cùng lúc). Đợi khoảng 1-2 phút rồi gửi lại — không phải lỗi do key hay do app.', raw: m };
+    return { vi: who + ' đang quá tải tạm thời (nhiều người dùng cùng lúc). Đợi khoảng 1-2 phút rồi gửi lại — không phải lỗi do key hay do app.', raw: m };
   }
-  if (low.includes('api key not valid') || low.includes('api_key_invalid') || low.includes('invalid api key')) {
+  if (low.includes('api key not valid') || low.includes('api_key_invalid') || low.includes('invalid api key') || low.includes('incorrect api key') || low.includes('invalid x-api-key') || low.includes('authentication')) {
     return { vi: 'API key không hợp lệ — kiểm tra lại đã dán đúng, đủ, không thừa/thiếu ký tự khi copy chưa.', raw: m };
+  }
+  if (low.includes('credit balance') || low.includes('insufficient balance') || low.includes('insufficient_quota') || low.includes('billing details')) {
+    return { vi: 'Tài khoản API của hãng này chưa có số dư/credit (API trả phí khác với gói chat miễn phí). Nạp tiền hoặc kiểm tra gói API rồi thử lại.', raw: m };
   }
   if (low.includes('quota') || low.includes('resource_exhausted') || low.includes('rate limit') || low.includes('429')) {
     return { vi: 'Đã dùng hết hạn mức miễn phí cho phút/ngày này. Đợi một chút (thường vài phút) rồi thử lại.', raw: m };
   }
-  if (low.includes('not found') || low.includes('not available') || low.includes('no longer available')) {
-    return { vi: 'Model AI đang gọi không còn được hỗ trợ nữa (Google thỉnh thoảng đổi tên model). Báo cho Tùng để cập nhật lại code.', raw: m };
+  if (low.includes('not found') || low.includes('not_found') || low.includes('does not exist') || low.includes('not available') || low.includes('no longer available')) {
+    return { vi: 'Mã model không tồn tại, đã ngừng hỗ trợ, hoặc tài khoản này chưa được dùng model đó. Kiểm tra lại ô Model (chọn "Khác…" thì gõ đúng mã lấy từ trang của hãng).', raw: m };
   }
   if (low.includes('permission') || low.includes('403')) {
     return { vi: 'Tài khoản/key này chưa có quyền dùng tính năng đang gọi. Báo cho Tùng kiểm tra lại.', raw: m };
   }
   if (low.includes('safety') || low.includes('blocked')) {
-    return { vi: 'Gemini từ chối trả lời vì bộ lọc an toàn (nội dung yêu cầu có thể bị hiểu nhầm là nhạy cảm). Thử diễn đạt lại yêu cầu rõ ràng, cụ thể hơn.', raw: m };
+    return { vi: who + ' từ chối trả lời vì bộ lọc an toàn (nội dung yêu cầu có thể bị hiểu nhầm là nhạy cảm). Thử diễn đạt lại yêu cầu rõ ràng, cụ thể hơn.', raw: m };
   }
   return { vi: null, raw: m };
 }
@@ -245,9 +496,9 @@ function aiTranslateError(rawMsg){
 function aiFormatErrorHtml(rawMsg){
   const t = aiTranslateError(rawMsg);
   if (t.vi){
-    return `<b>${escapeHtml(t.vi)}</b><div style="font-size:11px;color:var(--muted);margin-top:6px;">(Nguyên văn Gemini: ${escapeHtml(t.raw)})</div>`;
+    return `<b>${escapeHtml(t.vi)}</b><div style="font-size:11px;color:var(--muted);margin-top:6px;">(Nguyên văn: ${escapeHtml(t.raw)})</div>`;
   }
-  return `<b>Gemini báo lỗi (chưa nhận diện được, báo Tùng xem giúp):</b><div style="margin-top:4px;">${escapeHtml(t.raw)}</div>`;
+  return `<b>${aiProv().short} báo lỗi (chưa nhận diện được, báo Tùng xem giúp):</b><div style="margin-top:4px;">${escapeHtml(t.raw)}</div>`;
 }
 
 // Enter = gửi, Shift+Enter = xuống dòng (giữ đúng thói quen chat quen thuộc, không phá khả năng gõ nhiều dòng)
@@ -258,31 +509,26 @@ function aiHandleKeydown(event){
   }
 }
 
-// Gọi Gemini 1 lần, có timeout riêng. Trả về { ok, status, data } hoặc ném lỗi (mạng/timeout).
-async function aiCallGeminiOnce(apiKey, contents, thinkingLevel = aiThinkingLevelNow()){
+// Gọi AI 1 lần (theo nhà cung cấp + model đang chọn), có timeout riêng. Trả về { ok, status, data, ms } hoặc ném lỗi (mạng/timeout).
+// data luôn ở dạng Gemini (candidates/usageMetadata) nếu ok; nếu lỗi thì data.error.message.
+async function aiCallOnce(apiKey, contents, thinkingLevel, prov, model){
   const controller = new AbortController();
-  // Có PDF đính kèm thì Gemini đọc lâu hơn -> nới thời gian chờ lên 90 giây
+  // Có PDF đính kèm thì AI đọc lâu hơn -> thời gian chờ dài hơn (Gemini: 90 giây có PDF / 45 giây không PDF, như trước)
   const hasFile = contents.some(c => c.parts.some(p => p.inline_data));
-  const timeoutId = setTimeout(() => controller.abort(), hasFile ? 90000 : 45000);
+  const timeoutId = setTimeout(() => controller.abort(), hasFile ? prov.timeoutFile : prov.timeoutText);
   const t0 = performance.now();
   try {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          contents,
-          generationConfig: {
-            responseMimeType: "application/json",
-            responseSchema: AI_QUIZ_SCHEMA,
-            ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {})
-          }
-        }),
-        signal: controller.signal
-      }
-    );
-    const data = await res.json();
+    const req = prov.request(apiKey, model, contents, thinkingLevel);
+    const res = await fetch(req.url, { method: 'POST', headers: req.headers, body: JSON.stringify(req.body), signal: controller.signal });
+    const raw = await res.text();
+    let data;
+    try { data = JSON.parse(raw); } catch(e){ data = { error: { message: (raw || '').slice(0, 300) || ('HTTP ' + res.status) } }; }
+    if (res.ok) data = prov.toGemini(data);
+    else if (prov !== AI_PROVIDERS.gemini && data && data.error && typeof data.error.message === 'string'){
+      // Claude/GPT/DeepSeek ghi loại lỗi ở trường riêng (type/code) -> nối vào để nhận diện và để người xem thấy nguyên văn
+      const t = data.error.type || data.error.code;
+      if (t && typeof t === 'string' && !data.error.message.includes(t)) data.error.message += ' [' + t + ']';
+    }
     return { ok: res.ok, status: res.status, data, ms: performance.now() - t0 };
   } finally {
     clearTimeout(timeoutId);
@@ -294,12 +540,12 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 // Tự động thử lại khi gặp lỗi quá tải (503/UNAVAILABLE hoặc "high demand") — KHÔNG thử lại các lỗi khác
 // (sai key, hết quota, bị chặn an toàn...) vì thử lại không giúp ích gì trong các trường hợp đó.
 // Thời gian nghỉ tăng dần: 3s → 6s → 12s (exponential backoff), tối đa 3 lần thử lại.
-async function aiCallGeminiWithRetry(apiKey, contents, onRetryNotice){
+async function aiCallWithRetry(apiKey, contents, onRetryNotice, prov = aiProv(), model = aiModelNow()){
   const delays = [3000, 6000, 12000];
   let lastResult = null;
 
   for (let attempt = 0; attempt <= delays.length; attempt++){
-    lastResult = await aiCallGeminiOnce(apiKey, contents, aiThinkingLevelNow());
+    lastResult = await aiCallOnce(apiKey, contents, aiThinkingLevelNow(), prov, model);
     if (lastResult.ok) return lastResult;
 
     const msg = (lastResult.data && lastResult.data.error && lastResult.data.error.message) || '';
@@ -308,7 +554,7 @@ async function aiCallGeminiWithRetry(apiKey, contents, onRetryNotice){
       console.warn('[Gemini] API không nhận thinkingLevel viết HOA — thử lại bằng chữ thường:', msg);
       attempt--; continue;
     }
-    const isOverload = lastResult.status === 503 || /high demand|overloaded|unavailable/i.test(msg);
+    const isOverload = lastResult.status === 503 || lastResult.status === 529 || /high demand|overloaded|unavailable/i.test(msg);
     if (!isOverload || attempt === delays.length) return lastResult; // lỗi khác, hoặc đã hết lượt thử lại
 
     const waitSec = delays[attempt] / 1000;
@@ -336,8 +582,11 @@ function aiPushTurn(turn){
 
 // ---- Thông tin lượt gọi Gemini (model, mức suy nghĩ, token) hiện dưới bảng quiz — để đối chiếu mức suy nghĩ thật ----
 function aiFmtNum(n){ return (typeof n === 'number') ? n.toLocaleString('vi-VN') : null; }
-function aiMetaHtml(finish, usage, level, ms){
-  const parts = [GEMINI_MODEL + ' · suy nghĩ ' + (level ? String(level).toUpperCase() : 'mặc định (không gửi)')];
+function aiMetaHtml(finish, usage, level, ms, model, pid){
+  pid = (pid && AI_PROVIDERS[pid]) ? pid : 'gemini'; model = model || GEMINI_MODEL;
+  const parts = [pid === 'gemini'
+    ? model + ' · suy nghĩ ' + (level ? String(level).toUpperCase() : 'mặc định (không gửi)')
+    : AI_PROVIDERS[pid].short + ' · ' + model];
   if (typeof ms === 'number') parts.push((ms / 1000).toLocaleString('vi-VN', { maximumFractionDigits: 1 }) + ' giây');
   const t = aiFmtNum(usage.thoughtsTokenCount), c = aiFmtNum(usage.candidatesTokenCount), p = aiFmtNum(usage.promptTokenCount);
   if (t !== null) parts.push(t + ' token suy nghĩ');
@@ -347,7 +596,7 @@ function aiMetaHtml(finish, usage, level, ms){
   return `<div style="font-size:11px;color:var(--muted);margin-top:8px;">${escapeHtml(parts.join(' · '))}</div>`;
 }
 function aiFinishHint(finish){
-  if (finish === 'MAX_TOKENS') return ' <i>Gemini dùng hết giới hạn token (cả phần suy nghĩ lẫn câu trả lời) nên bị cắt giữa chừng — thử lại, hoặc yêu cầu ít câu hơn mỗi lượt.</i>';
+  if (finish === 'MAX_TOKENS') return ' <i>' + aiProv().short + ' dùng hết giới hạn token (cả phần suy nghĩ lẫn câu trả lời) nên bị cắt giữa chừng — thử lại, hoặc yêu cầu ít câu hơn mỗi lượt.</i>';
   return '';
 }
 
@@ -357,7 +606,9 @@ async function aiSend(){
   const apiKey = keyEl.value.trim();
   const userText = inputEl.value.trim();
 
-  if (!apiKey){ alert("Cần dán Gemini API key trước."); keyEl.focus(); return; }
+  const prov = aiProv(), pidAtSend = aiProviderId(), modelAtSend = aiModelNow();   // chốt nhà cung cấp + model lúc bấm Gửi
+  if (!apiKey){ alert("Cần dán " + prov.keyLabel + " trước."); keyEl.focus(); return; }
+  if (!modelAtSend){ alert("Chưa có mã model — chọn model trong danh sách, hoặc chọn \"Khác…\" rồi gõ mã model."); return; }
   if (!userText){ return; }
 
   const session = aiGetCurrentSession();
@@ -370,6 +621,10 @@ async function aiSend(){
   const attachList = aiAttachments.slice();
   const pdfs = attachList.filter(a => a.kind === 'pdf');
   const texts = attachList.filter(a => a.kind === 'text');
+  if (pdfs.length && !prov.files){
+    alert(prov.label + ' chưa nhận được file PDF đính kèm (API chỉ nhận chữ). Bỏ PDF đính kèm, hoặc chọn nhà cung cấp khác (Gemini, Claude, GPT).');
+    return;
+  }
   const ctx = aiBuildContext(); // quy ước (Google Doc) + bài đang soạn (Lessons/Skills) — chữ thuần, rẻ
   const attachLabel = [ ...ctx.tags, ...attachList.map(a => (a.kind === 'pdf' ? '📕 ' : '📄 ') + a.label) ].join(' · ');
 
@@ -379,7 +634,7 @@ async function aiSend(){
   const btn = document.getElementById('aiSendBtn');
   btn.disabled = true; btn.textContent = 'Đang gửi...';
 
-  const thinkingEl = aiAppendMsg('model', '<i>Đang chờ Gemini phản hồi...</i>');
+  const thinkingEl = aiAppendMsg('model', '<i>Đang chờ ' + prov.short + ' phản hồi...</i>');
 
   // Gửi kèm toàn bộ lịch sử hội thoại trước đó (của phiên đang mở) để giữ ngữ cảnh nhiều lượt, giống chat thông thường
   // PDF đính kèm được gửi lại ở lượt MỚI NHẤT mỗi lần (lịch sử cũ chỉ giữ chữ) — Gemini luôn thấy tài liệu
@@ -402,9 +657,9 @@ async function aiSend(){
 
   try {
     const levelAtSend = aiThinkingChoice();   // mức đang chọn lúc bấm Gửi (đổi ô chọn trong lúc chờ không làm sai dòng đo)
-    const { ok, status, data, ms } = await aiCallGeminiWithRetry(apiKey, contents, (soLan, tongSoLan, giay) => {
-      thinkingEl.innerHTML = `<i>Gemini đang quá tải — tự động thử lại lần ${soLan}/${tongSoLan} sau ${giay} giây...</i>`;
-    });
+    const { ok, status, data, ms } = await aiCallWithRetry(apiKey, contents, (soLan, tongSoLan, giay) => {
+      thinkingEl.innerHTML = `<i>${prov.short} đang quá tải — tự động thử lại lần ${soLan}/${tongSoLan} sau ${giay} giây...</i>`;
+    }, prov, modelAtSend);
 
     if (!ok){
       const msg = (data && data.error && data.error.message) || `Lỗi HTTP ${status}`;
@@ -419,13 +674,13 @@ async function aiSend(){
     const usage = data.usageMetadata || {};
     // Ghép mọi đoạn chữ của câu trả lời, bỏ phần "suy nghĩ" (thought) nếu có.
     const rawText = (cand0?.content?.parts || []).filter(p => p && p.text && !p.thought).map(p => p.text).join('');
-    const metaHtml = aiMetaHtml(finish, usage, levelAtSend, ms);
-    console.info('[Gemini]', GEMINI_MODEL, 'thinking=' + (levelAtSend || 'mặc định'), Math.round(ms) + 'ms', 'finishReason=' + finish, usage);
+    const metaHtml = aiMetaHtml(finish, usage, levelAtSend, ms, modelAtSend, pidAtSend);
+    console.info('[' + prov.short + ']', modelAtSend, 'thinking=' + (levelAtSend || 'mặc định'), Math.round(ms) + 'ms', 'finishReason=' + finish, usage);
     if (!rawText){
       thinkingEl.className = 'ai-msg error';
       thinkingEl.innerHTML = `<b>Không nhận được nội dung trả lời.</b>${aiFinishHint(finish)} Có thể bị chặn bởi bộ lọc an toàn hoặc hết quota. Xem console (F12) để biết chi tiết.`;
       aiPushTurn({ role: 'model', rawText: '', errorHtml: thinkingEl.innerHTML });
-      console.log('Gemini raw response:', data);
+      console.log(prov.short + ' raw response:', data);
       return;
     }
 
@@ -434,7 +689,7 @@ async function aiSend(){
       parsed = JSON.parse(rawText);
     } catch(e){
       thinkingEl.className = 'ai-msg error';
-      thinkingEl.innerHTML = `<b>Gemini trả về JSON không hợp lệ.</b>${aiFinishHint(finish)} Thử gửi lại yêu cầu, hoặc diễn đạt lại rõ ràng hơn.`;
+      thinkingEl.innerHTML = `<b>${prov.short} trả về JSON không hợp lệ.</b>${aiFinishHint(finish)} Thử gửi lại yêu cầu, hoặc diễn đạt lại rõ ràng hơn.`;
       aiPushTurn({ role: 'model', rawText: '', errorHtml: thinkingEl.innerHTML });
       console.log('Raw text không parse được:', rawText);
       return;
@@ -456,9 +711,9 @@ async function aiSend(){
   } catch(err){
     thinkingEl.className = 'ai-msg error';
     if (err.name === 'AbortError'){
-      thinkingEl.innerHTML = `<b>Chờ quá lâu (${pdfs.length ? 90 : 45} giây) không thấy Gemini trả lời — đã huỷ.</b> Có thể do mạng đang chặn kết nối tới Google (hay gặp ở mạng công ty/trường học), hoặc yêu cầu quá nhiều câu cùng lúc. Thử lại với mạng khác hoặc yêu cầu ít câu hơn.`;
+      thinkingEl.innerHTML = `<b>Chờ quá lâu (${(pdfs.length ? prov.timeoutFile : prov.timeoutText) / 1000} giây) không thấy ${prov.short} trả lời — đã huỷ.</b> Có thể do mạng đang chặn kết nối tới ${prov.company} (hay gặp ở mạng công ty/trường học), hoặc yêu cầu quá nhiều câu cùng lúc. Thử lại với mạng khác hoặc yêu cầu ít câu hơn.`;
     } else {
-      thinkingEl.innerHTML = `<b>Không kết nối được tới Gemini.</b> Kiểm tra lại mạng internet, hoặc thử lại sau ít phút.<div style="font-size:11px;color:var(--muted);margin-top:6px;">(Nguyên văn: ${escapeHtml(err.message)})</div>`;
+      thinkingEl.innerHTML = `<b>Không kết nối được tới ${prov.short}.</b> Kiểm tra lại mạng internet, hoặc thử lại sau ít phút.${prov.tested ? '' : ' Nếu mạng vẫn ổn và key đúng mà vẫn báo "Failed to fetch" thì có thể hãng này chặn gọi thẳng từ trình duyệt (lỗi CORS) — khi đó cần máy chủ trung gian, báo Tùng.'}<div style="font-size:11px;color:var(--muted);margin-top:6px;">(Nguyên văn: ${escapeHtml(err.message)})</div>`;
     }
     aiPushTurn({ role: 'model', rawText: '', errorHtml: thinkingEl.innerHTML });
   } finally {
