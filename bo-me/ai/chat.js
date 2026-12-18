@@ -126,12 +126,29 @@ function aiFromChatCompletions(d){
   };
 }
 
+// Bộ nối dùng chung cho các hãng theo chuẩn "OpenAI chat/completions" (xAI, Qwen, Kimi, OpenRouter).
+// Ép JSON bằng json_object + schema đặt trong system (cách ổn định nhất giữa các hãng, như DeepSeek).
+function aiOpenAICompat(cfg){
+  return Object.assign({
+    tested: false, files: false, timeoutFile: 150000, timeoutText: 90000,
+    request(apiKey, model, contents){
+      const sys = 'Chỉ trả về DUY NHẤT một đối tượng JSON hợp lệ (json), không thêm chữ nào ngoài JSON, đúng schema sau:\n' + JSON.stringify(aiSchemaToJson(AI_QUIZ_SCHEMA));
+      return {
+        url: cfg.url,
+        headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + apiKey },
+        body: { model, messages: [{ role: 'system', content: sys }, ...aiToChatMessages(contents, !!cfg.files)], response_format: { type: 'json_object' } }
+      };
+    },
+    toGemini: aiFromChatCompletions
+  }, cfg);
+}
+
 const AI_PROVIDERS = {
   gemini: {
     label: 'Google Gemini', short: 'Gemini', company: 'Google', host: 'generativelanguage.googleapis.com', tested: true,
     keyLabel: 'Gemini API key', keyPlaceholder: 'AIzaSy...',
     models: [GEMINI_MODEL, 'gemini-3.5-flash-lite'],
-    files: true, timeoutFile: 90000, timeoutText: 45000,
+    files: true, timeoutFile: 180000, timeoutText: 45000,
     request(apiKey, model, contents, level){
       return {
         url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
@@ -213,7 +230,35 @@ const AI_PROVIDERS = {
       };
     },
     toGemini: aiFromChatCompletions
-  }
+  },
+  xai: aiOpenAICompat({
+    label: 'xAI Grok', short: 'Grok', company: 'xAI', host: 'api.x.ai',
+    url: 'https://api.x.ai/v1/chat/completions',
+    keyLabel: 'xAI (Grok) API key', keyPlaceholder: 'xai-...',
+    models: ['grok-4.7', 'grok-4.6'],
+    files: true   // chưa rõ API chat của xAI có nhận PDF dạng "file" hay không — thử, nếu lỗi sẽ hiện thông báo
+  }),
+  qwen: aiOpenAICompat({
+    label: 'Alibaba Qwen', short: 'Qwen', company: 'Alibaba Cloud', host: 'dashscope-intl.aliyuncs.com',
+    url: 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1/chat/completions',   // key khu vực Singapore (quốc tế)
+    keyLabel: 'Qwen (Alibaba Model Studio) API key', keyPlaceholder: 'sk-...',
+    models: ['qwen3.7-plus', 'qwen3.7-max'],
+    files: false  // chế độ tương thích OpenAI không có đường gửi PDF trực tiếp
+  }),
+  kimi: aiOpenAICompat({
+    label: 'Moonshot Kimi', short: 'Kimi', company: 'Moonshot', host: 'api.moonshot.ai',
+    url: 'https://api.moonshot.ai/v1/chat/completions',
+    keyLabel: 'Kimi (Moonshot) API key', keyPlaceholder: 'sk-...',
+    models: ['kimi-k3'],
+    files: false  // Kimi đọc file qua API upload riêng, bộ nối này chưa làm
+  }),
+  openrouter: aiOpenAICompat({
+    label: 'OpenRouter (nhiều model, 1 key)', short: 'OpenRouter', company: 'OpenRouter', host: 'openrouter.ai',
+    url: 'https://openrouter.ai/api/v1/chat/completions',
+    keyLabel: 'OpenRouter API key', keyPlaceholder: 'sk-or-...',
+    models: ['x-ai/grok-4.7', 'moonshotai/kimi-k3', 'qwen/qwen3.7-plus', 'anthropic/claude-sonnet-5.5', 'google/gemini-3.5-flash-lite'],
+    files: true   // OpenRouter nhận PDF (file base64) và tự xử lý nếu model không đọc được PDF
+  })
 };
 
 function aiProviderId(){
@@ -513,7 +558,7 @@ function aiHandleKeydown(event){
 // data luôn ở dạng Gemini (candidates/usageMetadata) nếu ok; nếu lỗi thì data.error.message.
 async function aiCallOnce(apiKey, contents, thinkingLevel, prov, model){
   const controller = new AbortController();
-  // Có PDF đính kèm thì AI đọc lâu hơn -> thời gian chờ dài hơn (Gemini: 90 giây có PDF / 45 giây không PDF, như trước)
+  // Có PDF đính kèm thì AI đọc lâu hơn -> thời gian chờ dài hơn (Gemini: 180 giây có PDF / 45 giây không PDF, như trước)
   const hasFile = contents.some(c => c.parts.some(p => p.inline_data));
   const timeoutId = setTimeout(() => controller.abort(), hasFile ? prov.timeoutFile : prov.timeoutText);
   const t0 = performance.now();
