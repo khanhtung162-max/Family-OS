@@ -1,0 +1,43 @@
+<!-- [module] ai/ai.html — giao diện (panel) của module này. Loader (core/loader.js) nạp file này vào #app khi khởi động. -->
+<!-- ============ TAB TRỢ LÝ AI — chat trực tiếp với Gemini để soạn quiz mới ============ -->
+<div class="main-panel" id="panel-assistant">
+  <div class="sec-head">
+    <h2>Trợ lý AI — soạn quiz mới</h2>
+    <div class="why">Chat trực tiếp với Gemini để soạn câu hỏi. Đọc kỹ từng câu trả lời, tự đối chiếu tỷ lệ nguồn/Level/năng lực trước khi dùng — không có bước tự động kiểm tra.</div>
+  </div>
+
+  <div class="ai-shell">
+    <div class="ai-sidebar">
+      <div class="ai-sidebar-head">
+        <button class="ai-new-session-btn" onclick="aiNewSession()">+ Phiên chat mới</button>
+      </div>
+      <div class="ai-session-list" id="aiSessionList"></div>
+    </div>
+
+    <div class="ai-main">
+      <div class="ai-keybar">
+        <label for="aiApiKey">Gemini API key (dán mỗi lần dùng — không được lưu lại, mất khi đóng tab)</label>
+        <input type="password" id="aiApiKey" placeholder="AIzaSy...">
+        <div class="note">Key không được gửi đi đâu ngoài thẳng tới máy chủ Gemini, từ chính trình duyệt này. Đóng tab/tải lại trang là mất, phải dán lại.</div>
+      </div>
+
+      <!-- Bối cảnh bài đang soạn: lấy từ Lessons + Skills app đã tải sẵn, không cần đăng nhập -->
+      <div class="ai-drivebar" id="aiCtxBar"></div>
+
+      <!-- Tài liệu từ Google Drive: đăng nhập Google -> chọn PDF (cắt trang) / Google Doc quy ước -> gửi kèm cho Gemini -->
+      <div class="ai-drivebar" id="aiDriveBar"></div>
+
+      <div class="ai-chat" id="aiChat"></div>
+
+      <div class="ai-inputbar">
+        <textarea id="aiInput" placeholder="VD: Soạn 10 câu trắc nghiệm Toán lớp 6 bài Số nguyên tố, tỷ lệ Level 1:3, Level 2:4, Level 3:3" onkeydown="aiHandleKeydown(event)"></textarea>
+        <button class="btn" onclick="aiSend()" id="aiSendBtn">Gửi</button>
+      </div>
+
+      <div class="ai-actions">
+        <button class="btn small" onclick="aiClearChat()">Xoá phiên này</button>
+        <button class="btn small" onclick="aiExportCSV()">Xuất CSV (câu hỏi mới nhất)</button>
+      </div>
+    </div>
+  </div>
+</div>

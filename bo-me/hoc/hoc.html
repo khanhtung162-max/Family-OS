@@ -1,0 +1,66 @@
+<!-- [module] hoc/hoc.html — giao diện (panel) của module này. Loader (core/loader.js) nạp file này vào #app khi khởi động. -->
+<div class="main-panel" id="panel-ketqua">
+  <div id="warnings-block"></div>
+
+  <section>
+    <div class="sec-head">
+      <h2>Tổng quan</h2>
+      <div class="why">Trước khi đọc chi tiết bên dưới — biết đủ dữ liệu chưa và con có đang bỏ bẵng không.</div>
+    </div>
+    <div class="overview-grid" id="overview"></div>
+  </section>
+
+  <section>
+    <div class="sec-head">
+      <h2>Con mạnh / yếu ở đâu</h2>
+      <div class="why">Tách riêng theo Level — sai ở Level 3 khác ý nghĩa với sai ở Level 1, không gộp chung một con số. Chỉ tính câu trả lời sau khi bài đã được đánh dấu "Đã học".</div>
+    </div>
+    <div class="subject-tabs" id="subject-tabs"></div>
+    <div class="skill-table" id="skill-table"></div>
+  </section>
+
+  <section>
+    <div class="sec-head">
+      <h2>Dấu hiệu cảm xúc</h2>
+      <div class="why">Con tự chọn biểu tượng sau mỗi lần học — không phải điểm số, nhưng là tín hiệu sớm nếu con đang gượng ép hoặc chán.</div>
+    </div>
+    <div class="mood-card" id="mood-card"></div>
+  </section>
+
+  <section>
+    <div class="sec-head">
+      <h2>Sáng tạo (thử nghiệm)</h2>
+      <div class="why">Dựa trên % đúng ở Level 3 toàn bộ các môn — cần tối thiểu 20 câu Level 3 trong tháng mới đủ tin cậy để hiển thị.</div>
+    </div>
+    <div id="creative-block"></div>
+  </section>
+
+  <section>
+    <div class="sec-head">
+      <h2>Con có đang học từ cái sai không</h2>
+      <div class="why">Đúng/sai không nói hết — tín hiệu này cho biết con có tự tìm hiểu khi vấp hay chỉ lướt qua.</div>
+    </div>
+    <div class="behavior-grid">
+      <div class="explain-card" id="explain-rate"></div>
+      <div class="recent-wrong" id="recent-wrong"></div>
+    </div>
+  </section>
+
+  <section>
+    <div class="sec-head">
+      <h2>Bài đã học gần đây</h2>
+      <div class="why">Con chỉ tự bỏ đánh dấu được trong 24h đầu. Bố mẹ xoá được bất kỳ lúc nào ở đây.</div>
+    </div>
+    <div class="recent-log" id="recent-log"></div>
+  </section>
+
+  <section>
+    <div class="sec-head">
+      <h2>Báo lỗi</h2>
+      <div class="why">Ghi lại bất thường (VD trạng thái nhảy bài không rõ lý do) để xử lý sau, không lẫn vào dữ liệu học thật.</div>
+    </div>
+    <div id="baoloi-list"></div>
+  </section>
+
+  <footer>Dữ liệu tổng hợp từ Progress — dùng để hiểu con, không phải để chấm điểm.</footer>
+</div>

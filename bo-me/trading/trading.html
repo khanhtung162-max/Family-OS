@@ -1,0 +1,468 @@
+<!-- [module] trading/trading.html — giao diện (panel) của module này. Loader (core/loader.js) nạp file này vào #app khi khởi động. -->
+<!-- ============ TAB TRADING — mô hình đầy đủ 4 sub-tab (Training/Execution/Quỹ mở/Result); phần ghi chờ Apps Script ============ -->
+<div class="main-panel" id="panel-trading">
+  <div id="trd-content" class="trd-shell">
+    <nav class="trd-sidebar" id="trd-sidebar">
+      <div class="trd-sidebar-logo">📊 Trading OS</div>
+      <div class="trd-sidebar-nav" id="trd-subtabs">
+        <button class="trd-nav-item active" data-trdkey="result" onclick="selectTrdTab('result')"><span class="ic">📈</span>Result</button>
+        <button class="trd-nav-item" data-trdkey="training" onclick="selectTrdTab('training')"><span class="ic">📘</span>Training</button>
+        <button class="trd-nav-item" data-trdkey="macro" onclick="selectTrdTab('macro')"><span class="ic">🌐</span>Macro</button>
+        <button class="trd-nav-item" data-trdkey="execution" onclick="selectTrdTab('execution')"><span class="ic">⚡</span>Execution</button>
+        <button class="trd-nav-item" data-trdkey="quymo" onclick="selectTrdTab('quymo')"><span class="ic">🏦</span>Chứng chỉ quỹ</button>
+        <button class="trd-nav-item" data-trdkey="gap" onclick="selectTrdTab('gap')"><span class="ic">⚖️</span>Gap</button>
+        <button class="trd-nav-item" data-trdkey="camben" onclick="selectTrdTab('camben')"><span class="ic">🎯</span>Cảm biến</button>
+        <button class="trd-nav-item" data-trdkey="cpyield" onclick="selectTrdTab('cpyield')"><span class="ic">💰</span>CP yield</button>
+      </div>
+      <div class="trd-sidebar-foot">
+        <button id="trdModeToggleBtn" class="trd-nav-item trd-nav-ghost" onclick="toggleTrdMode()"><span class="ic">⊞</span>Chế độ Tổng hợp</button>
+        <button id="trdNhanhToggleBtn" class="trd-nav-item trd-nav-ghost" onclick="toggleNhanhMode()"><span class="ic">📱</span>Chế độ Nhanh</button>
+      </div>
+    </nav>
+    <div class="trd-main">
+    <div id="trd-money-widgets">
+    <div class="trd-cards" id="trd-ipower-summary" style="margin-bottom:20px;"></div>
+
+    <div class="exec-form-card">
+      <h3>+ Nạp/Rút tiền (Ipower)</h3>
+
+      <div class="exec-toggle-row">
+        <button class="exec-toggle-btn on" id="ipToggleNap" onclick="ipSetLoai('Nạp')">Nạp</button>
+        <button class="exec-toggle-btn" id="ipToggleRut" onclick="ipSetLoai('Rút')">Rút</button>
+      </div>
+
+      <div class="exec-form-row">
+        <div class="exec-form-field"><label>Ngày thực hiện</label><input type="date" id="ipNgay"></div>
+        <div class="exec-form-field">
+          <label>Mục đích</label>
+          <select id="ipMucDich">
+            <option value="Trade">Trade</option>
+            <option value="Non trade">Non trade</option>
+          </select>
+        </div>
+      </div>
+
+      <div class="exec-form-row">
+        <div class="exec-form-field" style="flex:2;"><label>Nội dung</label><input type="text" id="ipNoiDung" placeholder="VD: DCDS, Lương T9..."></div>
+        <div class="exec-form-field"><label>Số tiền</label><input type="number" id="ipSoTien" step="1000" placeholder="1000000"></div>
+      </div>
+
+      <div class="exec-von-row"><span id="ipSoDuLabel">Số dư sau giao dịch (ước tính)</span><b id="ipSoDuPreview">—</b></div>
+
+      <button class="exec-btn-save" id="ipSaveBtn" onclick="ipSaveOrder()">Lưu giao dịch</button>
+      <div class="exec-save-note" id="ipSaveNote"></div>
+    </div>
+
+    </div><!-- /#trd-money-widgets -->
+    <div id="trd-price-bar" style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:14px;">
+      <label style="font-size:.85rem;color:var(--muted);" title="Để trống = giá trong phiên. Chỉ điền Phiên hiện tại = ghi bù giá chốt của phiên đó vào NAV daily (quên bấm sau 15h05). Điền cả hai ngày = tính chênh lệch giữa hai phiên cho Fund stock list">Phiên trước:
+        <input type="date" id="price-date-prev" style="
+          padding:4px 8px;border:1px solid var(--border);border-radius:6px;font-size:.85rem;
+          background:var(--card-bg);color:var(--fg);margin-left:4px;
+        ">
+      </label>
+      <label style="font-size:.85rem;color:var(--muted);">Phiên hiện tại:
+        <input type="date" id="price-date-curr" style="
+          padding:4px 8px;border:1px solid var(--border);border-radius:6px;font-size:.85rem;
+          background:var(--card-bg);color:var(--fg);margin-left:4px;
+        ">
+      </label>
+      <button id="btn-update-price" onclick="triggerPriceUpdate()" style="
+        padding:8px 18px;border:none;border-radius:8px;cursor:pointer;font-weight:600;font-size:.95rem;
+        background:var(--accent);color:#fff;display:inline-flex;align-items:center;gap:6px;
+      ">
+        <span id="btn-price-icon">⟳</span> Cập nhật giá CP
+      </button>
+      <button id="btn-fund-nav" onclick="triggerFundNav()" style="
+        padding:8px 18px;border:none;border-radius:8px;cursor:pointer;font-weight:600;font-size:.95rem;
+        background:var(--accent);color:#fff;display:inline-flex;align-items:center;gap:6px;
+      ">
+        <span>⟳</span> Lấy NAV quỹ
+      </button>
+      <span id="price-update-status" style="font-size:.85rem;color:var(--muted);"></span>
+    </div>
+
+    <!-- Macro Context — bối cảnh vĩ mô theo tháng (đọc tab "Context tháng" của Trading journal); chỉ để cân nhắc, không phải luật quyết định -->
+    <div class="trd-subpanel" id="trd-panel-macro">
+      <section class="trd-section">
+        <div class="sec-head">
+          <h2>Macro Context</h2>
+          <div class="why">World và VN nội tại theo tháng. Nhìn xu hướng và độ trễ của từng chỉ số; đèn chỉ là vị trí so với ngưỡng, không phải tín hiệu hành động.</div>
+        </div>
+        <div id="macro-root"><div class="why">Mở tab để tải dữ liệu…</div></div>
+      </section>
+    </div>
+
+    <!-- Chế độ Nhanh — form nhập lệnh tối giản cho mobile -->
+    <div class="trd-subpanel" id="trd-panel-nhanh">
+      <div class="trd-nhanh-wrap">
+        <div class="trd-nhanh-ipower" id="trdNhanhIpower"></div>
+
+        <div class="exec-toggle-row">
+          <button class="exec-toggle-btn on" id="nhAssetCP" onclick="nhanhSetAsset('CP')">Cổ phiếu lẻ</button>
+          <button class="exec-toggle-btn" id="nhAssetCCQ" onclick="nhanhSetAsset('CCQ')">ETF</button>
+        </div>
+
+        <div class="exec-toggle-row" id="nhLoaiRow">
+          <button class="exec-toggle-btn on" id="nhToggleMua" onclick="nhanhSetLoai('Mua')">Mua</button>
+          <button class="exec-toggle-btn" id="nhToggleBan" onclick="nhanhSetLoai('Bán')">Bán</button>
+          <button class="exec-toggle-btn" id="nhToggleYTien" onclick="nhanhSetLoai('Yield tiền')">Cổ tức tiền</button>
+          <button class="exec-toggle-btn" id="nhToggleYCp" onclick="nhanhSetLoai('Yield CP')">Cổ tức CP</button>
+        </div>
+
+        <div class="trd-nhanh-field" id="nhLoaiHinhRow" style="display:none;">
+          <label>Loại hình</label>
+          <select id="nhLoaiHinh" class="trd-nhanh-input">
+            <option value="ETF">ETF</option>
+          </select>
+        </div>
+
+        <div class="trd-nhanh-field">
+          <label>Ngày thực hiện</label>
+          <input type="date" id="nhNgay" class="trd-nhanh-input">
+        </div>
+
+        <div class="trd-nhanh-field">
+          <label>Mã</label>
+          <input type="text" id="nhMa" class="trd-nhanh-input trd-nhanh-input-big" placeholder="VD: DPM" autocapitalize="characters" oninput="bctxSchedule('nh')">
+        </div>
+
+        <div class="bctx-card" id="nhBctx" style="display:none;"></div>
+
+        <div id="nhChkBlock" style="display:none;margin:10px 0;">
+          <div class="why" style="margin-bottom:6px;">Checklist trước khi Mua</div>
+          <div class="exec-toggle-row">
+            <button class="exec-toggle-btn nh-chk-btn" data-k="w" onclick="nhanhSetChk('w')">W trend ↑</button>
+            <button class="exec-toggle-btn nh-chk-btn" data-k="m" onclick="nhanhSetChk('m')">MACD+Vol ✓</button>
+            <button class="exec-toggle-btn nh-chk-btn" data-k="e" onclick="nhanhSetChk('e')">Entry hỗ trợ</button>
+          </div>
+        </div>
+
+        <div id="nhTradeRow">
+          <div class="trd-nhanh-field-row">
+            <div class="trd-nhanh-field">
+              <label id="nhGiaLabel">Giá (nghìn đ)</label>
+              <input type="number" id="nhGia" class="trd-nhanh-input" inputmode="decimal" oninput="nhanhUpdatePreview()">
+            </div>
+            <div class="trd-nhanh-field">
+              <label>Khối lượng</label>
+              <input type="number" id="nhSL" class="trd-nhanh-input" inputmode="numeric" oninput="nhanhUpdatePreview()">
+            </div>
+          </div>
+        </div>
+
+        <div class="trd-nhanh-field" id="nhYieldRow" style="display:none;">
+          <label>Tỉ lệ cổ tức (%)</label>
+          <input type="number" id="nhTiLeYield" class="trd-nhanh-input" inputmode="decimal">
+        </div>
+
+        <div class="trd-nhanh-field" id="nhPhiBanRow" style="display:none;">
+          <label>Phí bán trước hạn (%)</label>
+          <input type="number" id="nhPhiBan" class="trd-nhanh-input" inputmode="decimal" value="0" oninput="nhanhUpdatePreview()">
+        </div>
+
+        <div class="trd-nhanh-preview" id="nhPreview">—</div>
+
+        <button class="btn-price-update trd-nhanh-savebtn" id="nhSaveBtn" onclick="nhanhSaveOrder()">Lưu giao dịch</button>
+        <div id="nhSaveNote" style="font-size:.85rem;margin-top:6px;text-align:center;"></div>
+
+        <div class="trd-nhanh-recent">
+          <div class="why" style="margin:16px 0 8px;">5 giao dịch gần nhất</div>
+          <div id="nhRecentList"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Training — chưa có sheet nguồn, để khung chờ -->
+    <div class="trd-subpanel" id="trd-panel-training">
+      <section class="trd-section">
+        <div class="sec-head">
+          <h2>Training</h2>
+          <div class="why">không tiền thật</div>
+        </div>
+
+        <div class="trn-mf-wrap" id="trn-tkb">
+          <div class="trn-mf-head">
+            <h4>Thời khoá biểu tuần</h4>
+            <span class="tag">Bấm 1 ô để mở đúng tab · vàng = At Work</span>
+          </div>
+          <div class="trn-tkb-config" id="tkb-weeksel"></div>
+          <div class="tkb-scroll"><table class="tkb-table" id="tkb-table"></table></div>
+        </div>
+
+        <div class="trn-mf-wrap" id="trn-mf">
+          <div class="why">Đang tải Market Filter...</div>
+        </div>
+
+        <div class="subject-tabs" id="trn-subtabs">
+          <div class="subj-tab active" data-trnkey="sach" onclick="selectTrnTab('sach')">Tiến độ</div>
+          <div class="subj-tab" data-trnkey="mauhinh" onclick="selectTrnTab('mauhinh')">Mẫu hình</div>
+          <div class="subj-tab" data-trnkey="intraday" onclick="selectTrnTab('intraday')">Intraday</div>
+          <div class="subj-tab" data-trnkey="demo" onclick="selectTrnTab('demo')">Demo</div>
+          <div class="subj-tab" data-trnkey="muclucsach" onclick="selectTrnTab('muclucsach')">Mục lục sách</div>
+        </div>
+
+        <div class="trn-bars" id="trn-bars"></div>
+
+        <div class="trn-gate" id="trn-gate">Điều kiện mở Demo: cả 4 chỉ số ≥ 5/10</div>
+
+        <div class="trn-detail" id="trn-detail"></div>
+
+        <!-- Mục lục sách: 1) lịch học từng kỳ + YCCĐ  2) mục lục chi tiết từng chương -->
+        <div class="trn-mucluc" id="trn-mucluc" style="display:none;">
+          <div class="trn-mf-wrap" id="trn-mucluc-ky">
+            <div class="trn-mf-head"><h4>Lịch học từng kỳ — Yêu cầu cần đạt</h4></div>
+            <div class="why">Đang tải dữ liệu từ sheet "Thời khoá biểu"...</div>
+          </div>
+          <div class="trn-mf-wrap" id="trn-mucluc-chuong" style="margin-top:14px;">
+            <div class="trn-mf-head"><h4>Mục lục sách — chi tiết từng chương</h4></div>
+            <div class="why">Đang tải dữ liệu từ sheet "Mục lục sách"...</div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Execution — cổ phiếu lẻ, lọc từ Onhand theo Loại hình = CP -->
+    <div class="trd-subpanel" id="trd-panel-execution">
+      <section class="trd-section">
+        <div class="sec-head">
+          <h2>Execution — cổ phiếu lẻ</h2>
+          <div class="why">Vị thế CP hiện tại, tự tính từ giá vốn bình quân và giá hiện tại đang ghi trong sheet.</div>
+        </div>
+
+        <div class="exec-form-card">
+          <h3>Vào lệnh mới</h3>
+
+          <div class="exec-toggle-row">
+            <button class="exec-toggle-btn on" id="execToggleMua" onclick="execSetLoai('Mua')">Mua</button>
+            <button class="exec-toggle-btn" id="execToggleBan" onclick="execSetLoai('Bán')">Bán</button>
+            <button class="exec-toggle-btn" id="execToggleYTien" onclick="execSetLoai('Yield tiền')">Cổ tức tiền</button>
+            <button class="exec-toggle-btn" id="execToggleYCp" onclick="execSetLoai('Yield CP')">Cổ tức CP</button>
+          </div>
+
+          <div class="exec-form-row">
+            <div class="exec-form-field"><label>Ngày thực hiện</label><input type="date" id="execNgay"></div>
+            <div class="exec-form-field"><label>Mã CP</label><input type="text" id="execMa" placeholder="VD: SSI" style="text-transform:uppercase;" oninput="bctxSchedule('exec')"></div>
+          </div>
+
+          <div class="bctx-card" id="execBctx" style="display:none;"></div>
+
+          <div id="execChkBlock">
+            <div class="exec-chk-row">
+              <div class="exec-chk-label">W trend thuận?</div>
+              <div class="exec-chk-btns">
+                <button class="exec-chk-btn yes" data-q="w" data-v="Có" onclick="execSetChk('w','Có')">Có</button>
+                <button class="exec-chk-btn no" data-q="w" data-v="Không" onclick="execSetChk('w','Không')">Không</button>
+              </div>
+            </div>
+            <div class="exec-chk-row">
+              <div class="exec-chk-label">D1 MACD crossover + volume xác nhận?</div>
+              <div class="exec-chk-btns">
+                <button class="exec-chk-btn yes" data-q="m" data-v="Có" onclick="execSetChk('m','Có')">Có</button>
+                <button class="exec-chk-btn no" data-q="m" data-v="Không" onclick="execSetChk('m','Không')">Không</button>
+              </div>
+            </div>
+            <div class="exec-chk-row">
+              <div class="exec-chk-label">Entry đúng vùng hỗ trợ?</div>
+              <div class="exec-chk-btns">
+                <button class="exec-chk-btn yes" data-q="e" data-v="Có" onclick="execSetChk('e','Có')">Có</button>
+                <button class="exec-chk-btn no" data-q="e" data-v="Không" onclick="execSetChk('e','Không')">Không</button>
+              </div>
+            </div>
+
+            <div class="exec-result-pill fail" id="execResultPill">
+              <div class="num" id="execScoreNum">0/3</div>
+              <div class="txt"><b id="execScoreLabel">Chưa đủ điều kiện</b><span>Quy tắc: cần ≥ 2/3 câu đúng</span></div>
+            </div>
+          </div>
+
+          <div class="exec-form-row" id="execTradeRow">
+            <div class="exec-form-field"><label id="execGiaLabel">Giá vào (nghìn đ)</label><input type="number" id="execGia" step="0.01" placeholder="28.50"></div>
+            <div class="exec-form-field"><label>Khối lượng</label><input type="number" id="execSL" step="1" placeholder="1000"></div>
+          </div>
+          <div class="exec-form-row" id="execYieldRow" style="display:none;">
+            <div class="exec-form-field"><label id="execYieldLabel">Tỉ lệ cổ tức tiền (% mệnh giá)</label><input type="number" id="execTiLeYield" step="0.1" placeholder="10"></div>
+          </div>
+          <div class="exec-von-row" id="execVonRow"><span id="execVonLabel">Vốn (đã gồm phí 0.15%)</span><b id="execVonPreview">—</b></div>
+
+          <div class="exec-emoji-row" id="execEmojiRow">
+            <button class="exec-emoji-btn" data-v="Tự tin" onclick="execSetEmo('Tự tin')">Tự tin</button>
+            <button class="exec-emoji-btn" data-v="Bình tĩnh" onclick="execSetEmo('Bình tĩnh')">Bình tĩnh</button>
+            <button class="exec-emoji-btn" data-v="Lo lắng" onclick="execSetEmo('Lo lắng')">Lo lắng</button>
+            <button class="exec-emoji-btn" data-v="FOMO" onclick="execSetEmo('FOMO')">FOMO</button>
+            <button class="exec-emoji-btn" data-v="Hối tiếc" onclick="execSetEmo('Hối tiếc')">Hối tiếc</button>
+          </div>
+          <div class="exec-form-row">
+            <div class="exec-form-field" style="flex:2;"><label>Note (tuỳ chọn)</label><input type="text" id="execNote" placeholder="Ghi chú nhanh..."></div>
+          </div>
+
+          <button class="exec-btn-save" id="execSaveBtn" onclick="execSaveOrder()">Lưu lệnh</button>
+          <div class="exec-save-note" id="execSaveNote"></div>
+        </div>
+
+        <div class="trd-cards" id="trd-exec-summary"></div>
+        <div class="trd-table" id="trd-exec-table"></div>
+        <div id="trd-exec-closed"></div>
+      </section>
+
+      <section class="trd-section">
+        <div class="sec-head">
+          <h2>Giá trị CP nắm giữ gián tiếp qua quỹ</h2>
+          <div class="why">Tổng hợp từ tỷ trọng từng mã trong các quỹ đang nắm (DCDS/VESAF/DCBF/VFF...) — lấy đúng cột "Tỉ lệ CP nắm giữ"/"Tổng vốn nắm giữ trên CP" đã tính sẵn trong sheet "Fund stock list". Không gồm CP mua lẻ trực tiếp.</div>
+        </div>
+        <div class="trd-table" id="trd-exec-viaquy-table"></div>
+      </section>
+    </div>
+
+    <!-- Quỹ mở — ước tính NAV + vị thế CCQ/ETF -->
+    <div class="trd-subpanel" id="trd-panel-quymo">
+      <section class="trd-section">
+        <div class="sec-head">
+          <h2>Ước tính NAV trong ngày</h2>
+          <div class="why">Ước tính theo tỷ trọng Top holdings + % thay đổi giá bạn nhập tay trong sheet — không thay thế NAV chính thức cuối ngày.</div>
+        </div>
+        <div class="trd-fund-grid" id="trd-dmq-cards"></div>
+        <div id="trd-dmq-toggle" class="warn-summary" style="margin-top:14px;" onclick="this.classList.toggle('open'); document.getElementById('trd-dmq-detail').classList.toggle('open');">
+          <span id="trd-dmq-toggle-label">Xem % thay đổi giá theo từng mã</span>
+          <span class="caret">▸</span>
+        </div>
+        <div class="warn-list" id="trd-dmq-detail"></div>
+      </section>
+
+      <section class="trd-section">
+        <div class="sec-head">
+          <h2>Vị thế CCQ/ETF đang giữ</h2>
+          <div class="why">Không gồm cổ phiếu lẻ — xem ở tab Execution.</div>
+        </div>
+
+        <div id="trd-navform-root"></div>
+
+        <div class="exec-form-card" id="cq-card">
+          <h3>Giao dịch chứng chỉ quỹ (CCQ)</h3>
+          <div class="exec-toggle-row" id="cq-tabs">
+            <button class="exec-toggle-btn on" data-t="mua" onclick="cqTab('mua')">Mua</button>
+            <button class="exec-toggle-btn" data-t="ban" onclick="cqTab('ban')">Bán / Chuyển đổi</button>
+            <button class="exec-toggle-btn" data-t="cho" id="cq-tab-cho" onclick="cqTab('cho')">Đang xử lý</button>
+            <button class="exec-toggle-btn" data-t="cd" onclick="cqTab('cd')">Cổ tức</button>
+          </div>
+
+          <!-- MUA -->
+          <div id="cq-p-mua">
+            <div class="exec-form-row">
+              <div class="exec-form-field"><label>Ngày khớp lệnh</label><input type="date" id="cqMuaNgay"></div>
+              <div class="exec-form-field"><label>Nền tảng</label><input type="text" id="cqMuaNen" list="cq-dl-nen" placeholder="Fmarket"></div>
+            </div>
+            <div class="exec-form-row">
+              <div class="exec-form-field"><label>Quỹ</label><input type="text" id="cqMuaMa" list="cq-dl-quy" placeholder="VMEEF" style="text-transform:uppercase;"></div>
+              <div class="exec-form-field"><label>Số tiền mua (đ)</label><input type="number" id="cqMuaTien" step="1" placeholder="1000000"></div>
+            </div>
+            <div class="exec-form-row">
+              <div class="exec-form-field"><label>Nguồn tiền</label>
+                <select id="cqMuaNguon"><option value="Ipower">Ipower (tự ghi Rút)</option><option value="khac">Nguồn khác (không ghi Ipower)</option></select></div>
+              <div class="exec-form-field" style="flex:2;"><label>Ghi chú</label><input type="text" id="cqMuaNote"></div>
+            </div>
+            <div class="cq-box" id="cq-mua-prev"></div>
+            <button class="exec-btn-save" onclick="cqMuaSave()">Lưu giao dịch</button>
+            <div class="exec-save-note" id="cqMuaNote"></div>
+          </div>
+
+          <!-- BÁN / CHUYỂN ĐỔI -->
+          <div id="cq-p-ban" style="display:none;">
+            <div class="exec-toggle-row">
+              <button class="exec-toggle-btn on" id="cqModeBan" onclick="cqMode('ban')">Bán, tiền về Ipower</button>
+              <button class="exec-toggle-btn" id="cqModeCD" onclick="cqMode('chuyen')">Chuyển đổi sang quỹ</button>
+            </div>
+            <div class="cq-cap">BÊN BÁN</div>
+            <div class="exec-form-row">
+              <div class="exec-form-field"><label>Ngày khớp bán</label><input type="date" id="cqBanNgay"></div>
+              <div class="exec-form-field"><label>Nền tảng</label><input type="text" id="cqBanNen" list="cq-dl-nen" placeholder="Fmarket"></div>
+            </div>
+            <div class="exec-form-row">
+              <div class="exec-form-field"><label>Quỹ bán</label><input type="text" id="cqBanMa" list="cq-dl-quy" style="text-transform:uppercase;"></div>
+              <div class="exec-form-field"><label>Số CCQ bán</label><input type="number" id="cqBanSl" step="0.01"></div>
+              <div class="exec-form-field"><label>NAV bán</label><input type="number" id="cqBanNav" step="0.01"></div>
+            </div>
+            <div id="cq-ban-mua" style="display:none;">
+              <div class="cq-cap">BÊN MUA · QUỸ MỤC TIÊU</div>
+              <div class="exec-form-row">
+                <div class="exec-form-field"><label>Quỹ mục tiêu</label><input type="text" id="cqBanDich" list="cq-dl-quy" style="text-transform:uppercase;"></div>
+              </div>
+              <div class="why" style="margin:-4px 0 12px;text-align:left;max-width:none;">NAV mua và CCQ nhận chưa có lúc này. Khi CCQ về, vào Đang xử lý nhập ngày về và NAV mua (cuối ngày CCQ về): app tạo lô mới ở quỹ đích, ngày về là ngày bắt đầu đếm.</div>
+            </div>
+            <div class="exec-form-row">
+              <div class="exec-form-field"><label>Phí gõ đè (%, để trống = tự tra biểu phí)</label><input type="number" id="cqBanPhi" step="0.01"></div>
+              <div class="exec-form-field" style="flex:2;"><label>Ghi chú</label><input type="text" id="cqBanNote"></div>
+            </div>
+            <div class="cq-box" id="cq-ban-prev"></div>
+            <button class="exec-btn-save" onclick="cqBanSave()">Lưu giao dịch</button>
+            <div class="exec-save-note" id="cqBanNote2"></div>
+          </div>
+
+          <!-- ĐANG XỬ LÝ -->
+          <div id="cq-p-cho" style="display:none;"><div id="cq-cho-list"></div></div>
+
+          <!-- CỔ TỨC -->
+          <div id="cq-p-cd" style="display:none;"><div class="why" style="text-align:left;max-width:none;">Cổ tức CCQ chưa hỗ trợ trong tab CCQ. Sẽ làm sau.</div></div>
+
+          <datalist id="cq-dl-nen"></datalist>
+          <datalist id="cq-dl-quy"></datalist>
+        </div>
+        <div id="cq-summary"></div>
+
+        <div class="trd-cards" id="trd-quymo-summary"></div>
+        <div class="trd-table" id="trd-quymo-table"></div>
+        <div id="trd-quymo-closed"></div>
+      </section>
+    </div>
+
+    <!-- Gap — NAV hiện tại vs NAV DCA + mô phỏng mua -->
+    <div class="trd-subpanel" id="trd-panel-gap">
+      <section class="trd-section">
+        <div class="sec-head">
+          <h2>Gap — hòa vốn ở đâu</h2>
+          <div class="why">Thanh vẽ lãi/lỗ = giá trị ÷ vốn − 1 (đỏ bên trái = lỗ, xanh bên phải = lãi). Gap = giá vốn bình quân ÷ NAV hiện tại − 1 = % NAV cần tăng để hòa vốn; các ngưỡng của hệ vẫn tính theo gap. Core tính theo Σ vốn ÷ Σ giá trị.</div>
+        </div>
+        <div id="trd-gap-root"></div>
+      </section>
+    </div>
+
+    <!-- Cảm biến NAV core + sức khỏe quỹ (nguồn: tab NAV daily) -->
+    <div class="trd-subpanel" id="trd-panel-cpyield"></div>
+    <div class="trd-subpanel" id="trd-panel-camben">
+      <section class="trd-section">
+        <div id="trd-camben-root"></div>
+      </section>
+    </div>
+
+    <!-- Result — tổng hợp lãi/lỗ tất toán (In-out) + dòng tiền (Ipower) -->
+    <div class="trd-subpanel active" id="trd-panel-result">
+      <section class="trd-section">
+        <div class="sec-head">
+          <h2>Result</h2>
+          <div class="why">Lãi/lỗ đã tất toán từ các lệnh Bán, cổ tức thực nhận sau thuế — chưa có 3 số đẩy sang Thu chi (Thu chi vẫn đang khoanh lại bàn sau).</div>
+        </div>
+        <div class="trd-cards" id="trd-result-summary"></div>
+        <div class="trd-table" id="trd-result-table"></div>
+      </section>
+
+      <section class="trd-section">
+        <div class="sec-head">
+          <h2>Dòng tiền — Vị trí vốn</h2>
+          <div class="why">Phân bổ vốn hiện tại theo loại tài sản, và biến động số dư Ipower theo thời gian (dòng tiền vào/ra tài khoản đầu tư).</div>
+        </div>
+        <div id="trd-vonphanbo"></div>
+        <div id="trd-dongtien-chart" style="margin-top:16px;"></div>
+      </section>
+
+      <section class="trd-section">
+        <div class="sec-head">
+          <h2>Hiệu suất thực thi</h2>
+          <div class="why">Đối chiếu kết quả lệnh Bán với checklist 3 câu của lần Mua gần nhất cùng mã trước đó — chỉ tính CP (checklist chưa áp dụng cho CCQ/ETF).</div>
+        </div>
+        <div class="trd-cards" id="trd-hieusuat-summary"></div>
+        <div class="trd-table" id="trd-hieusuat-table"></div>
+      </section>
+    </div>
+    </div>
+  </div>
+</div>

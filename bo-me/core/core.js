@@ -76,19 +76,17 @@ function selectFund(k){
   }
 }
 
-// ==== Cấu hình tab riêng theo từng Nhà — mở cho mọi Nhà tự khai báo nhu cầu riêng ====
-// 'ketqua' luôn có mặt mặc định cho mọi Nhà (không cần khai báo lại ở đây).
-const EXTRA_TABS_BY_NHA = {
-  'Tùng - Thư': [
-    { key: 'trading', label: 'Trading', icon: '📈' },
-    { key: 'thuchi',  label: 'Thu chi', icon: '💰' },
-    { key: 'assistant', label: 'Trợ lý AI', icon: '🤖' }
-  ],
-  'Ngọc Anh': [
-    { key: 'assistant', label: 'Trợ lý AI', icon: '🤖' }
-  ]
-};
-const TAB_KETQUA = { key: 'ketqua', label: 'Kết quả học tập', icon: '📚' };
+// ==== Tab cấp cao: dựng từ bo-me/modules.js (mỗi module tự khai báo tab và Nhà được thấy nó) ====
+// 'ketqua' luôn có mặt mặc định cho mọi Nhà (module không khai báo 'nha'); các tab còn lại chỉ hiện cho Nhà có tên trong 'nha'.
+const TAB_KETQUA = BO_ME_MODULES.map(m => m.tab).find(t => t && t.key === 'ketqua');
+const EXTRA_TABS_BY_NHA = (function(){
+  const out = {};
+  BO_ME_MODULES.forEach(m => {
+    if (!m.tab || m.tab.key === 'ketqua' || !m.nha) return;
+    m.nha.forEach(n => { (out[n] = out[n] || []).push(m.tab); });
+  });
+  return out;
+})();
 
 // Mapping tiền tố mã bài -> môn học (mở rộng thêm khi có Bài mới)
 const SUBJECT_PREFIX = {
