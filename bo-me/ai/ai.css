@@ -29,11 +29,6 @@
   .ai-drivebar input[type=number]{width:70px;padding:5px 8px;border:1px solid var(--line);border-radius:6px;font-family:inherit;font-size:12.5px;background:var(--paper-raised);}
   .ai-drivebar .attached{background:var(--moss-soft);border-radius:8px;padding:6px 10px;}
   .ai-drivebar .err{color:var(--danger);}
-  #aiDriveBar{max-height:30vh;overflow-y:auto;}           /* nhiều tài liệu đính kèm thì cuộn, không đè mất khung chat */
-  .ai-chat{min-height:260px !important;flex-shrink:0;}   /* khung chat luôn đủ đọc; thiếu chỗ thì cả cột phải cuộn */
-  .ai-main{overflow-y:auto !important;}
-  .ai-inputbar,.ai-actions{position:sticky;background:var(--paper-raised);z-index:2;}
-  .ai-actions{bottom:0;} .ai-inputbar{bottom:40px;}
   .ai-attach-tag{display:inline-block;font-size:11px;background:var(--paper);border:1px solid var(--line);border-radius:6px;padding:2px 6px;margin-bottom:4px;}
 
   .ai-chat{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:12px;padding:16px;min-height:0;}
@@ -49,3 +44,41 @@
   .ai-inputbar textarea{flex:1;padding:10px 12px;border:1px solid var(--line);border-radius:8px;font-family:inherit;font-size:13.5px;resize:vertical;min-height:44px;max-height:160px;background:var(--paper);}
   .ai-actions{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;padding:0 16px 12px;flex-shrink:0;}
 
+
+/* ============================================================
+   [v3 giao diện] TOÀN MÀN HÌNH cho tab Trợ lý AI (dùng trên laptop/PC).
+   - Khi tab AI đang mở: bỏ giới hạn rộng 900px của trang, khung AI cao gần hết màn hình.
+   - Màn hình >= 1100px: 3 cột  [phiên chat | KHUNG CHAT RỘNG + ô nhập | cột "Đầu vào" bên phải: API key, bối cảnh bài, Google Drive].
+     Phần AI cần (đầu vào) nằm bên phải và tự cuộn; phần người đọc (bảng quiz) chiếm cột lớn, cao hết khung.
+   - Màn hình nhỏ hơn: xếp dọc như cũ nhưng khung chat cao tối thiểu 60% màn hình.
+   Chỉ CSS, không đổi HTML/JS. Dùng :has() (Chrome/Edge/Safari/Firefox đời mới đều có).
+   ============================================================ */
+body:has(#panel-assistant.active){padding:12px 20px 16px;}
+body:has(#panel-assistant.active) .wrap{max-width:none;}
+/* Thu gọn phần đầu trang khi đang ở tab AI để khung AI vừa khít chiều cao màn hình */
+body:has(#panel-assistant.active) .top{margin-bottom:8px;padding-bottom:10px;}
+body:has(#panel-assistant.active) .main-tabs{margin-bottom:10px;}
+#panel-assistant > .sec-head{margin-bottom:8px;}
+#panel-assistant > .sec-head .why{max-width:none;text-align:right;flex:1;}
+.ai-shell{height:calc(100vh - 215px);min-height:560px;}
+.ai-main{overflow:hidden;}
+.ai-chat{flex:1 1 auto;min-height:0;overflow-y:auto;}
+#aiCtxBar{max-height:34vh;overflow-y:auto;}
+#aiDriveBar{overflow-y:auto;}
+.ai-inputbar textarea{min-height:64px;max-height:30vh;}
+@media (min-width:1100px){
+  .ai-shell{grid-template-columns:240px minmax(0,1fr);}
+  .ai-main{display:grid;grid-template-columns:minmax(0,1fr) clamp(340px,27vw,460px);grid-template-rows:auto auto minmax(0,1fr) auto auto;}
+  .ai-main > .ai-keybar{grid-column:2;grid-row:1;border-left:1px solid var(--line);}
+  .ai-main > #aiCtxBar{grid-column:2;grid-row:2;border-left:1px solid var(--line);}
+  .ai-main > #aiDriveBar{grid-column:2;grid-row:3 / 6;border-left:1px solid var(--line);border-bottom:none;min-height:0;}
+  .ai-main > .ai-chat{grid-column:1;grid-row:1 / 4;}
+  .ai-main > .ai-inputbar{grid-column:1;grid-row:4;}
+  .ai-main > .ai-actions{grid-column:1;grid-row:5;}
+}
+@media (max-width:1099px){
+  .ai-shell{height:auto;}
+  .ai-main{overflow:visible;}
+  .ai-chat{min-height:60vh;flex:none;}
+  #aiDriveBar{max-height:30vh;}
+}
