@@ -7,12 +7,63 @@
 //    API key: dán mỗi lần dùng, không lưu (biến JS, mất khi đóng/tải lại tab), gọi thẳng
 //    từ trình duyệt tới Gemini, không qua server trung gian nào của Family OS.
 // ============================================================
-// Free tier có quota RẤT khác nhau theo model (xem tại aistudio.google.com/rate-limit):
-// 3.8 Flash / 3.6 Flash / 3.5 Flash (bản THƯỜNG): chỉ 20 request/NGÀY — cạn cực nhanh khi chat qua lại nhiều lượt.
-// 3.1 Flash Lite / 3.5 Flash Lite: 500 request/ngày — đủ dùng thoải mái cho việc soạn quiz + tinh chỉnh nhiều lượt.
-// Dùng 3.5 Flash Lite: cùng quota rộng như 3.1 Lite nhưng mới hơn, chất lượng nhỉnh hơn.
-// Nếu cần chất lượng cao hơn cho việc khó, đổi tạm sang 3.8 Flash (dè xẻn, tối đa ~20 lần/ngày).
-const GEMINI_MODEL = "gemini-3.5-flash-lite";
+// Model: Gemini 4 Hydrogen (đổi từ "gemini-3.5-flash-lite" ngày 18/12/2026).
+// Hạn mức free của Hydrogen KHÁC các bản Flash cũ — xem số thật của tài khoản tại aistudio.google.com/rate-limit.
+// Muốn quay lại bản cũ (500 request/ngày): đổi thành "gemini-3.5-flash-lite" VÀ chọn "Mặc định model (không gửi)" ở ô Mức suy nghĩ.
+const GEMINI_MODEL = "gemini-4-hydrogen";
+// Mức suy nghĩ chọn ở ô "Mức suy nghĩ" (id aiThinkingSel): LOW | MEDIUM | HIGH | XHIGH, hoặc rỗng = KHÔNG gửi (model tự chạy mức mặc định,
+// theo bảng của Google Cloud là HIGH). KHÔNG dùng MINIMAL / thinkingBudget (API trả lỗi 400).
+// Hydrogen BỎ QUA temperature / top_p / top_k nên app không gửi các tham số này.
+const GEMINI_THINKING_LEVEL_DEFAULT = "HIGH";   // mức chọn sẵn khi chưa có lựa chọn đã lưu, hoặc khi ô chọn không có trong trang
+const AI_THINKING_STORAGE_KEY = 'familyos_ai_thinking_level';
+let aiThinkingLower = false; // tự chuyển true nếu API chỉ nhận chữ thường ("high") thay vì chữ HOA ("HIGH")
+// Lựa chọn hiện tại trên ô chọn (null = không gửi).
+function aiThinkingChoice(){
+  const el = document.getElementById('aiThinkingSel');
+  const v = el ? el.value : GEMINI_THINKING_LEVEL_DEFAULT;
+  return v || null;
+}
+function aiThinkingLevelNow(){
+  const v = aiThinkingChoice();
+  if (!v) return null;
+  return aiThinkingLower ? v.toLowerCase() : v;
+}
+// Ô chọn do chat.js tự chèn vào hàng .ai-actions của panel AI (không cần sửa bo-me.html).
+// Nếu bo-me.html đã có sẵn ô id="aiThinkingSel" thì dùng ô đó, không chèn thêm.
+function aiMountThinkingSel(){
+  if (document.getElementById('aiThinkingSel')) return;
+  const row = document.querySelector('#panel-assistant .ai-actions');
+  if (!row) return;
+  const label = document.createElement('label');
+  label.style.cssText = 'font-size:12px;color:var(--muted);display:flex;align-items:center;gap:6px;';
+  label.appendChild(document.createTextNode('Mức suy nghĩ '));
+  const sel = document.createElement('select');
+  sel.id = 'aiThinkingSel';
+  sel.style.cssText = 'font-size:12px;padding:4px 8px;border:1px solid var(--line);border-radius:8px;background:var(--paper);';
+  [['', 'Mặc định model (không gửi)'], ['LOW','LOW'], ['MEDIUM','MEDIUM'], ['HIGH','HIGH'], ['XHIGH','XHIGH']].forEach(([v, t]) => {
+    const o = document.createElement('option'); o.value = v; o.textContent = t; sel.appendChild(o);
+  });
+  sel.value = GEMINI_THINKING_LEVEL_DEFAULT;
+  label.appendChild(sel);
+  row.insertBefore(label, row.firstChild);
+}
+// Khôi phục lựa chọn đã lưu (chỉ là tiện ích nhỏ cho từng người dùng, không lưu gì nhạy cảm).
+function aiInitThinkingSel(){
+  aiMountThinkingSel();
+  const el = document.getElementById('aiThinkingSel');
+  if (!el) return;
+  let saved = null;
+  try { saved = localStorage.getItem(AI_THINKING_STORAGE_KEY); } catch(e){}
+  if (saved !== null && [...el.options].some(o => o.value === saved)) el.value = saved;
+  el.addEventListener('change', aiOnThinkingChange);
+}
+function aiOnThinkingChange(){
+  const el = document.getElementById('aiThinkingSel');
+  if (!el) return;
+  try { localStorage.setItem(AI_THINKING_STORAGE_KEY, el.value); } catch(e){}
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', aiInitThinkingSel);
+else aiInitThinkingSel();
 const AI_STORAGE_KEY = 'familyos_ai_sessions_' + (getAuthParamsFromUrl().nha || 'unknown');
 const AI_MAX_TURNS_PER_SESSION = 50; // 1 lượt = 1 tin (user hoặc model). Đủ 50 thì tự mở phiên mới.
 
@@ -208,11 +259,12 @@ function aiHandleKeydown(event){
 }
 
 // Gọi Gemini 1 lần, có timeout riêng. Trả về { ok, status, data } hoặc ném lỗi (mạng/timeout).
-async function aiCallGeminiOnce(apiKey, contents){
+async function aiCallGeminiOnce(apiKey, contents, thinkingLevel = aiThinkingLevelNow()){
   const controller = new AbortController();
   // Có PDF đính kèm thì Gemini đọc lâu hơn -> nới thời gian chờ lên 90 giây
   const hasFile = contents.some(c => c.parts.some(p => p.inline_data));
   const timeoutId = setTimeout(() => controller.abort(), hasFile ? 90000 : 45000);
+  const t0 = performance.now();
   try {
     const res = await fetch(
       `https://generativelanguage.googleapis.com/v1beta/models/${GEMINI_MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`,
@@ -223,14 +275,15 @@ async function aiCallGeminiOnce(apiKey, contents){
           contents,
           generationConfig: {
             responseMimeType: "application/json",
-            responseSchema: AI_QUIZ_SCHEMA
+            responseSchema: AI_QUIZ_SCHEMA,
+            ...(thinkingLevel ? { thinkingConfig: { thinkingLevel } } : {})
           }
         }),
         signal: controller.signal
       }
     );
     const data = await res.json();
-    return { ok: res.ok, status: res.status, data };
+    return { ok: res.ok, status: res.status, data, ms: performance.now() - t0 };
   } finally {
     clearTimeout(timeoutId);
   }
@@ -246,10 +299,15 @@ async function aiCallGeminiWithRetry(apiKey, contents, onRetryNotice){
   let lastResult = null;
 
   for (let attempt = 0; attempt <= delays.length; attempt++){
-    lastResult = await aiCallGeminiOnce(apiKey, contents);
+    lastResult = await aiCallGeminiOnce(apiKey, contents, aiThinkingLevelNow());
     if (lastResult.ok) return lastResult;
 
     const msg = (lastResult.data && lastResult.data.error && lastResult.data.error.message) || '';
+    if (lastResult.status === 400 && /thinking/i.test(msg) && aiThinkingChoice() && !aiThinkingLower){
+      aiThinkingLower = true;   // thử đúng 1 lần với chữ thường, rồi nhớ cách viết đã chạy được
+      console.warn('[Gemini] API không nhận thinkingLevel viết HOA — thử lại bằng chữ thường:', msg);
+      attempt--; continue;
+    }
     const isOverload = lastResult.status === 503 || /high demand|overloaded|unavailable/i.test(msg);
     if (!isOverload || attempt === delays.length) return lastResult; // lỗi khác, hoặc đã hết lượt thử lại
 
@@ -274,6 +332,23 @@ function aiPushTurn(turn){
     note.textContent = `Phiên này đã đủ ${AI_MAX_TURNS_PER_SESSION} tin — bấm "+ Phiên chat mới" ở bên trái để tiếp tục.`;
     document.getElementById('aiChat').appendChild(note);
   }
+}
+
+// ---- Thông tin lượt gọi Gemini (model, mức suy nghĩ, token) hiện dưới bảng quiz — để đối chiếu mức suy nghĩ thật ----
+function aiFmtNum(n){ return (typeof n === 'number') ? n.toLocaleString('vi-VN') : null; }
+function aiMetaHtml(finish, usage, level, ms){
+  const parts = [GEMINI_MODEL + ' · suy nghĩ ' + (level ? String(level).toUpperCase() : 'mặc định (không gửi)')];
+  if (typeof ms === 'number') parts.push((ms / 1000).toLocaleString('vi-VN', { maximumFractionDigits: 1 }) + ' giây');
+  const t = aiFmtNum(usage.thoughtsTokenCount), c = aiFmtNum(usage.candidatesTokenCount), p = aiFmtNum(usage.promptTokenCount);
+  if (t !== null) parts.push(t + ' token suy nghĩ');
+  if (c !== null) parts.push(c + ' token trả lời');
+  if (p !== null) parts.push(p + ' token đầu vào');
+  if (finish && finish !== 'STOP') parts.push('⚠ kết thúc: ' + finish);
+  return `<div style="font-size:11px;color:var(--muted);margin-top:8px;">${escapeHtml(parts.join(' · '))}</div>`;
+}
+function aiFinishHint(finish){
+  if (finish === 'MAX_TOKENS') return ' <i>Gemini dùng hết giới hạn token (cả phần suy nghĩ lẫn câu trả lời) nên bị cắt giữa chừng — thử lại, hoặc yêu cầu ít câu hơn mỗi lượt.</i>';
+  return '';
 }
 
 async function aiSend(){
@@ -326,7 +401,8 @@ async function aiSend(){
   ];
 
   try {
-    const { ok, status, data } = await aiCallGeminiWithRetry(apiKey, contents, (soLan, tongSoLan, giay) => {
+    const levelAtSend = aiThinkingChoice();   // mức đang chọn lúc bấm Gửi (đổi ô chọn trong lúc chờ không làm sai dòng đo)
+    const { ok, status, data, ms } = await aiCallGeminiWithRetry(apiKey, contents, (soLan, tongSoLan, giay) => {
       thinkingEl.innerHTML = `<i>Gemini đang quá tải — tự động thử lại lần ${soLan}/${tongSoLan} sau ${giay} giây...</i>`;
     });
 
@@ -338,10 +414,16 @@ async function aiSend(){
       return;
     }
 
-    const rawText = data.candidates?.[0]?.content?.parts?.[0]?.text;
+    const cand0 = data.candidates?.[0];
+    const finish = cand0?.finishReason || '';
+    const usage = data.usageMetadata || {};
+    // Ghép mọi đoạn chữ của câu trả lời, bỏ phần "suy nghĩ" (thought) nếu có.
+    const rawText = (cand0?.content?.parts || []).filter(p => p && p.text && !p.thought).map(p => p.text).join('');
+    const metaHtml = aiMetaHtml(finish, usage, levelAtSend, ms);
+    console.info('[Gemini]', GEMINI_MODEL, 'thinking=' + (levelAtSend || 'mặc định'), Math.round(ms) + 'ms', 'finishReason=' + finish, usage);
     if (!rawText){
       thinkingEl.className = 'ai-msg error';
-      thinkingEl.innerHTML = `<b>Không nhận được nội dung trả lời.</b> Có thể bị chặn bởi bộ lọc an toàn hoặc hết quota. Xem console (F12) để biết chi tiết.`;
+      thinkingEl.innerHTML = `<b>Không nhận được nội dung trả lời.</b>${aiFinishHint(finish)} Có thể bị chặn bởi bộ lọc an toàn hoặc hết quota. Xem console (F12) để biết chi tiết.`;
       aiPushTurn({ role: 'model', rawText: '', errorHtml: thinkingEl.innerHTML });
       console.log('Gemini raw response:', data);
       return;
@@ -352,7 +434,7 @@ async function aiSend(){
       parsed = JSON.parse(rawText);
     } catch(e){
       thinkingEl.className = 'ai-msg error';
-      thinkingEl.innerHTML = `<b>Gemini trả về JSON không hợp lệ.</b> Thử gửi lại yêu cầu, hoặc diễn đạt lại rõ ràng hơn.`;
+      thinkingEl.innerHTML = `<b>Gemini trả về JSON không hợp lệ.</b>${aiFinishHint(finish)} Thử gửi lại yêu cầu, hoặc diễn đạt lại rõ ràng hơn.`;
       aiPushTurn({ role: 'model', rawText: '', errorHtml: thinkingEl.innerHTML });
       console.log('Raw text không parse được:', rawText);
       return;
@@ -367,6 +449,7 @@ async function aiSend(){
       ${parsed.ghiChu ? `<div style="margin-bottom:8px;">${escapeHtml(parsed.ghiChu)}</div>` : ''}
       <div style="font-size:12px;color:var(--muted);margin-bottom:4px;">${aiLastQuizRows.length} câu — tự đối chiếu tỷ lệ nguồn/Level/năng lực trước khi dùng.</div>
       ${aiRenderQuizTable(aiLastQuizRows)}
+      ${metaHtml}
     `;
     aiPushTurn({ role: 'model', rawText, ghiChu: parsed.ghiChu || '', rows: aiLastQuizRows });
 
@@ -393,4 +476,3 @@ function aiClearChat(){
   aiLastQuizRows = [];
   aiSwitchSession(aiCurrentSessionId);
 }
-
