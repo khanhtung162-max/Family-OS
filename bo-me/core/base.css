@@ -1,0 +1,39 @@
+/* [module] core/base.css — Nền chung: font, biến màu, khung trang, thanh đầu, tab cấp cao, placeholder, tiêu đề mục. */
+/* [module] Tách nguyên văn từ bo-me.html (commit 4a9adbb, 10/12/2026), dòng 8–44. Không đổi nội dung. */
+  @import url('https://fonts.googleapis.com/css2?family=Source+Serif+4:opsz,wght@8..60,400;8..60,600;8..60,700&family=Inter:wght@400;500;600;700&family=IBM+Plex+Mono:wght@500;600&display=swap');
+
+  :root{
+    --ink:#2b2a28; --paper:#f7f4ee; --paper-raised:#fffdf9;
+    --line:#e3ddd0; --moss:#4f6152; --moss-soft:#e7ede7;
+    --clay:#a85a3d; --clay-soft:#f3e3da; --gold:#b6862c; --gold-soft:#f4ebd6;
+    --muted:#8a8478; --danger:#a34848;
+  }
+  *{box-sizing:border-box;}
+  body{margin:0;background:var(--paper);color:var(--ink);font-family:'Inter',sans-serif;padding:32px 16px 80px;}
+  .wrap{max-width:900px;margin:0 auto;}
+
+  .top{display:flex;justify-content:space-between;align-items:flex-end;margin-bottom:20px;border-bottom:1px solid var(--line);padding-bottom:20px;flex-wrap:wrap;gap:12px;}
+  .top h1{font-family:'Source Serif 4',serif;font-weight:600;font-size:28px;margin:0 0 4px;}
+  .top p{margin:0;color:var(--muted);font-size:14px;}
+  .kidpicker{display:flex;gap:8px;flex-wrap:wrap;}
+  .kidpill{padding:7px 16px;border-radius:999px;font-size:14px;font-weight:500;border:1px solid var(--line);background:var(--paper-raised);color:var(--muted);cursor:pointer;}
+  .kidpill.active{background:var(--moss);border-color:var(--moss);color:#fff;}
+
+  /* ---- Tab lớn cấp cao nhất (Kết quả học tập / Trading / Thu chi) ---- */
+  .main-tabs{display:flex;gap:8px;margin-bottom:28px;border-bottom:2px solid var(--line);}
+  .main-tab{padding:12px 20px;font-family:'Source Serif 4',serif;font-weight:600;font-size:15px;color:var(--muted);cursor:pointer;border-bottom:2px solid transparent;margin-bottom:-2px;background:none;border-top:none;border-left:none;border-right:none;}
+  .main-tab.active{color:var(--ink);border-bottom-color:var(--moss);}
+  .main-panel{display:none;}
+  .main-panel.active{display:block;animation:fadeIn .2s ease;}
+  @keyframes fadeIn{from{opacity:0;}to{opacity:1;}}
+
+  .placeholder-block{background:var(--paper-raised);border:1px dashed var(--line);border-radius:14px;padding:48px 24px;text-align:center;color:var(--muted);}
+  .placeholder-block .icon{font-size:34px;margin-bottom:12px;}
+  .placeholder-block h3{font-family:'Source Serif 4',serif;color:var(--ink);margin:0 0 8px;font-size:18px;}
+  .placeholder-block p{margin:0;font-size:13.5px;line-height:1.6;max-width:420px;margin:0 auto;}
+
+  section{margin-bottom:36px;}
+  .sec-head{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:14px;gap:16px;flex-wrap:wrap;}
+  .sec-head h2{font-family:'Source Serif 4',serif;font-size:19px;font-weight:600;margin:0;}
+  .sec-head .why{font-size:12.5px;color:var(--muted);max-width:340px;text-align:right;line-height:1.4;}
+
