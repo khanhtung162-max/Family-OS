@@ -175,14 +175,14 @@ function aiCollectSessionRows(){
 }
 
 // Các câu đang được tick ở hộp xuất (chưa mở hộp = tất cả), đã sắp theo thứ tự mã bài ở thanh 🎯 — thứ tự này cũng là STT trong CSV.
-function aiChosenItems(){
+function aiChosenItems(cls){
+  cls = cls || 'aiExpCode';
   const { items } = aiCollectSessionRows();
-  const boxes = [...document.querySelectorAll('.aiExpCode')];
+  const boxes = [...document.querySelectorAll('.' + cls)];
   const picked = boxes.length ? new Set(boxes.filter(el => el.checked).map(el => el.value)) : null;
-  const onlyOk = !!(document.getElementById('aiExpOnlyOk') || {}).checked;
   const codeOf = it => (it.r.bai || '').trim() || '(thiếu mã bài)';
   const rank = c => { const i = aiCtx.codes.indexOf(c); return i === -1 ? 999 : i; };
-  return items.filter(it => (!picked || picked.has(codeOf(it))) && (!onlyOk || aiReviewOf(it.r) === 'dat'))
+  return items.filter(it => (!picked || picked.has(codeOf(it))))
     .map((it, idx) => ({ it, idx }))
     .sort((a, b) => rank(codeOf(a.it)) - rank(codeOf(b.it)) || a.idx - b.idx).map(x => x.it);
 }
@@ -195,16 +195,11 @@ function aiExportOpen(){
   const byCode = new Map();
   items.forEach(it => { const c = (it.r.bai || '').trim() || '(thiếu mã bài)'; byCode.set(c, (byCode.get(c) || 0) + 1); });
   const order = aiCtx.codes.filter(c => byCode.has(c)).concat([...byCode.keys()].filter(c => !aiCtx.codes.includes(c)));
-  const rv = { dat: 0, sua: 0, chua: 0 };
-  items.forEach(it => { const v = aiReviewOf(it.r); rv[v === 'dat' ? 'dat' : v === 'sua' ? 'sua' : 'chua']++; });
   panel.style.display = 'block';
   panel.innerHTML = `<div class="who"><b>Xuất CSV 18 cột</b> — cả phiên này (${items.length} câu${dup ? `, đã gộp ${dup} câu trùng nội dung, lấy bản mới nhất` : ''}). Tick Mã bài cần xuất:</div>
     <div class="row">${order.map(c => `<label style="white-space:nowrap;"><input type="checkbox" class="aiExpCode" value="${escapeHtml(c)}" checked> ${escapeHtml(c)} <span class="who">(${byCode.get(c)} câu)</span></label>`).join(' ')}</div>
-    <div class="who">Thẻ duyệt: ✓ đạt ${rv.dat} · ✎ sửa ${rv.sua} · chưa duyệt ${rv.chua} (đặt thẻ ở cột "Duyệt" trong bảng câu hỏi).
-      <label style="white-space:nowrap;"><input type="checkbox" id="aiExpOnlyOk"> chỉ xuất câu ✓ đạt</label></div>
     <div class="who">Quy ước: <b>${escapeHtml(aiRules ? aiRules.name : 'chưa đính kèm file quy ước')}</b> — ghi vào tên file CSV (CSV phải giữ đúng 18 cột nên không thêm cột).</div>
-    <div class="row"><button class="btn small" onclick="aiRunMechanicalCheck()">🔎 Kiểm bước đầu (máy kiểm, miễn phí)</button>
-      <button class="btn small" onclick="aiPass2()">🧪 Kiểm lượt 2 (AI giải mù lại)</button>
+    <div class="row">
       <button class="btn small" onclick="aiExportCSV()">⬇ Tải CSV</button><button class="btn small" onclick="document.getElementById('aiExportPanel').style.display='none'">Đóng</button></div>`;
 }
 
@@ -219,7 +214,7 @@ function aiExportCSV(){
   if (!picked.size){ alert('Chưa tick Mã bài nào.'); return; }
   // Thứ tự: theo thứ tự mã bài đang chọn ở thanh 🎯, mã khác theo thứ tự xuất hiện
   const chosen = aiChosenItems();
-  if (!chosen.length){ alert('Không có câu nào để xuất (kiểm lại ô "chỉ xuất câu ✓ đạt").'); return; }
+  if (!chosen.length){ alert('Không có câu nào để xuất.'); return; }
 
   // Kiểm cơ học trước khi tải (chỉ báo, không tự sửa)
   const warn = [];

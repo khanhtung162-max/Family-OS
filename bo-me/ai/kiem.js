@@ -10,12 +10,6 @@ function aiQHash(r){
   return 'q' + (h >>> 0).toString(36) + '_' + s.length;
 }
 
-function aiSessionReviews(create){
-  const s = aiGetCurrentSession();
-  if (!s) return {};
-  if (create && !s.reviews) s.reviews = {};
-  return s.reviews || {};
-}
 function aiSessionChecks(create){
   const s = aiGetCurrentSession();
   if (!s) return {};
@@ -23,30 +17,18 @@ function aiSessionChecks(create){
   return s.checks || {};
 }
 
-// ---------- Thẻ duyệt: '' (chưa duyệt) | 'dat' (đã duyệt, dùng được) | 'sua' (cần sửa) ----------
-function aiReviewOf(r){ return aiSessionReviews()[aiQHash(r)] || ''; }
-function aiSetReview(k, v){
-  const rv = aiSessionReviews(true);
-  if (v) rv[k] = v; else delete rv[k];
-  aiSaveToStorage();
-}
-
-// Hai ô <td> cuối mỗi dòng bảng câu hỏi: [Duyệt] [Kiểm 2]
-function aiReviewCellsHtml(r){
-  const k = aiQHash(r), cur = aiSessionReviews()[k] || '';
-  const sel = `<select data-k="${k}" onchange="aiSetReview(this.dataset.k, this.value)" style="font-size:12px;">
-      <option value="" ${cur===''?'selected':''}>chưa</option>
-      <option value="dat" ${cur==='dat'?'selected':''}>✓ đạt</option>
-      <option value="sua" ${cur==='sua'?'selected':''}>✎ sửa</option></select>`;
-  const c = aiSessionChecks()[k];
+// Ô "Kiểm 2" ở cuối mỗi dòng bảng câu hỏi: — (chưa kiểm) | ✓ | ℹ n | ⚠ n (rê chuột để đọc lý do). Chỉ hiển thị, không bấm sửa được.
+function aiCheckCellHtml(r){
+  const c = aiSessionChecks()[aiQHash(r)];
   let cell = '<span class="who">—</span>';
   if (c){
     const hard = c.hard || [], soft = c.soft || [];
-    if (hard.length) cell = `<span title="${escapeHtml(hard.concat(soft).join('\n'))}" style="color:var(--danger);cursor:help;">⚠ ${hard.length}</span>`;
-    else if (soft.length) cell = `<span title="${escapeHtml(soft.join('\n'))}" style="cursor:help;">ℹ ${soft.length}</span>`;
-    else cell = '<span style="color:var(--moss, #2e7d32);">✓</span>';
+    const tip = escapeHtml(hard.concat(soft).join('\n') + (c.model ? '\n[' + c.model + ']' : ''));
+    if (hard.length) cell = `<span title="${tip}" style="color:var(--danger);cursor:help;">⚠ ${hard.length}</span>`;
+    else if (soft.length) cell = `<span title="${tip}" style="cursor:help;">ℹ ${soft.length}</span>`;
+    else cell = `<span title="${tip}" style="color:var(--moss, #2e7d32);cursor:help;">✓</span>`;
   }
-  return `<td>${sel}</td><td>${cell}</td>`;
+  return `<td>${cell}</td>`;
 }
 
 // ---------- Kiểm bước đầu (máy kiểm, không dùng AI, không tốn quota) ----------
@@ -178,17 +160,73 @@ function aiMechanicalCheck(items){
   return { lines, flags };
 }
 
+// ---------- AI duyệt riêng: nhà cung cấp / model / key độc lập với AI đang soạn ----------
+const AI_P2_PROV_KEY = 'familyos_ai_p2_provider', AI_P2_MODEL_PREFIX = 'familyos_ai_p2_model_';
+function aiP2ProvId(){ const el = document.getElementById('aiP2Prov'); return (el && AI_PROVIDERS[el.value]) ? el.value : 'gemini'; }
+function aiP2Prov(){ return AI_PROVIDERS[aiP2ProvId()]; }
+function aiP2ModelNow(){
+  const el = document.getElementById('aiP2Model'), prov = aiP2Prov();
+  if (!el) return prov.models[0];
+  if (el.value === AI_CUSTOM_MODEL){ const c = document.getElementById('aiP2Custom'); return (c && c.value.trim()) || ''; }
+  return el.value || prov.models[0];
+}
+function aiP2FillModels(pid, wanted){
+  const prov = AI_PROVIDERS[pid], m = document.getElementById('aiP2Model'), cus = document.getElementById('aiP2Custom');
+  m.innerHTML = '';
+  prov.models.forEach(x => { const o = document.createElement('option'); o.value = x; o.textContent = x; m.appendChild(o); });
+  const oc = document.createElement('option'); oc.value = AI_CUSTOM_MODEL; oc.textContent = 'Khác… (gõ mã model)'; m.appendChild(oc);
+  if (wanted && prov.models.includes(wanted)){ m.value = wanted; cus.value = ''; }
+  else if (wanted){ m.value = AI_CUSTOM_MODEL; cus.value = wanted; }
+  else { m.value = prov.models[0]; cus.value = ''; }
+  cus.style.display = (m.value === AI_CUSTOM_MODEL) ? '' : 'none';
+  document.getElementById('aiP2KeyLabel').textContent = prov.keyLabel + ' (dán mỗi lần dùng, không lưu)';
+  document.getElementById('aiP2Key').placeholder = prov.keyPlaceholder;
+}
+function aiP2Init(){
+  const ps = document.getElementById('aiP2Prov');
+  if (!ps || ps.options.length) return;
+  Object.entries(AI_PROVIDERS).forEach(([id, p]) => { const o = document.createElement('option'); o.value = id; o.textContent = p.label + (p.tested ? '' : ' (chưa thử thật)'); ps.appendChild(o); });
+  const saved = aiStoreGet(AI_P2_PROV_KEY); if (saved && AI_PROVIDERS[saved]) ps.value = saved;
+  aiP2FillModels(ps.value, aiStoreGet(AI_P2_MODEL_PREFIX + ps.value));
+  ps.addEventListener('change', () => {
+    document.getElementById('aiP2Key').value = '';   // xoá key: tránh gửi nhầm key hãng này sang hãng khác
+    aiStoreSet(AI_P2_PROV_KEY, ps.value);
+    aiP2FillModels(ps.value, aiStoreGet(AI_P2_MODEL_PREFIX + ps.value));
+  });
+  const onModel = () => {
+    const m = aiP2ModelNow(); if (m) aiStoreSet(AI_P2_MODEL_PREFIX + aiP2ProvId(), m);
+    document.getElementById('aiP2Custom').style.display = (document.getElementById('aiP2Model').value === AI_CUSTOM_MODEL) ? '' : 'none';
+  };
+  document.getElementById('aiP2Model').addEventListener('change', onModel);
+  document.getElementById('aiP2Custom').addEventListener('input', onModel);
+  aiP2Render();
+}
+// Danh sách mã bài của phiên hiện tại (tick = sẽ kiểm); giữ nguyên lựa chọn đang có khi vẽ lại
+function aiP2Render(){
+  const box = document.getElementById('aiP2Codes');
+  if (!box) return;
+  const prev = new Map([...box.querySelectorAll('.aiP2Code')].map(el => [el.value, el.checked]));
+  const { items } = aiCollectSessionRows();
+  const cnt = new Map(); items.forEach(it => { const c = (it.r.bai || '').trim() || '(thiếu mã bài)'; cnt.set(c, (cnt.get(c) || 0) + 1); });
+  if (!cnt.size){ box.innerHTML = '<span class="who">Chưa có câu nào trong phiên này.</span>'; return; }
+  box.innerHTML = [...cnt.entries()].map(([c, n]) => `<label><input type="checkbox" class="aiP2Code" value="${escapeHtml(c)}" ${prev.has(c) ? (prev.get(c) ? 'checked' : '') : 'checked'}> ${escapeHtml(c)} <span class="who">(${n} câu)</span></label>`).join('');
+}
+if (typeof aiRenderSessionChat === 'function'){
+  const _origRender = aiRenderSessionChat;
+  aiRenderSessionChat = function(session){ const r = _origRender(session); try { aiP2Render(); } catch(e){} return r; };
+}
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', aiP2Init); else aiP2Init();
+
 function aiCheckPanelHtml(title, body){
-  return `<div class="who"><b>${title}</b></div>${body}<div class="row"><button class="btn small" onclick="document.getElementById('aiCheckPanel').style.display='none'">Đóng</button></div>`;
+  return `<div class="who"><b>${title}</b></div>${body}`;
 }
 
 function aiRunMechanicalCheck(){
-  const items = aiChosenItems();
+  const items = aiChosenItems('aiP2Code');
   const panel = document.getElementById('aiCheckPanel');
-  if (!items.length){ alert('Chưa có câu nào để kiểm (tick Mã bài ở hộp xuất CSV).'); return; }
+  if (!items.length){ alert('Chưa có câu nào để kiểm (tick mã bài ở khung Duyệt lần 2).'); return; }
   const { lines, flags } = aiMechanicalCheck(items);
   const bad = lines.filter(l => !l.ok).length;
-  panel.style.display = 'block';
   panel.innerHTML = aiCheckPanelHtml(`Kiểm bước đầu — ${items.length} câu (máy kiểm, không sửa gì): ${bad ? bad + ' mục lệch · ' : ''}${flags.length} cờ ở từng câu`,
     `<div>${lines.map(l => `<div style="${l.ok ? '' : 'color:var(--danger);'}">${l.ok ? '✓' : '⚠'} ${escapeHtml(l.text)}</div>`).join('')}</div>` +
     (flags.length ? `<div class="who" style="margin-top:6px;">Cờ ở từng câu (STT như trong CSV):</div><div style="max-height:200px;overflow-y:auto;">${flags.slice(0, 80).map(f => `<div>Câu ${f.n}: ${escapeHtml(f.text)}</div>`).join('')}${flags.length > 80 ? `<div class="who">… và ${flags.length - 80} cờ nữa</div>` : ''}</div>`
@@ -263,11 +301,11 @@ function aiPass2Flags(res, it){
 
 async function aiPass2(){
   if (aiRun){ alert('Đang có một lượt chạy — đợi xong hoặc bấm Dừng.'); return; }
-  const items = aiChosenItems();
-  if (!items.length){ alert('Chưa có câu nào để kiểm (tick Mã bài ở hộp xuất CSV).'); return; }
-  const keyEl = document.getElementById('aiApiKey');
+  const items = aiChosenItems('aiP2Code');
+  if (!items.length){ alert('Chưa có câu nào để kiểm (tick mã bài ở khung Duyệt lần 2).'); return; }
+  const keyEl = document.getElementById('aiP2Key');
   const apiKey = keyEl.value.trim();
-  const prov = aiProv(), pidAtSend = aiProviderId(), modelAtSend = aiModelNow();
+  const prov = aiP2Prov(), pidAtSend = aiP2ProvId(), modelAtSend = aiP2ModelNow();
   if (!apiKey){ alert('Cần dán ' + prov.keyLabel + ' trước.'); keyEl.focus(); return; }
   if (!modelAtSend){ alert('Chưa có mã model.'); return; }
   const attachList = aiAttachments.slice();
@@ -285,14 +323,13 @@ async function aiPass2(){
   ] }];
 
   const panel = document.getElementById('aiCheckPanel');
-  const btn = document.getElementById('aiSendBtn');
-  panel.style.display = 'block';
+  const btn = document.getElementById('aiP2Run');
   aiRun = { ctl: new AbortController(), cancelled: false, phase: 'call', attempt: 1, total: 4, callStart: Date.now(), start: Date.now(), limitMs: 0, waitUntil: 0 };
-  btn.textContent = 'Dừng'; btn.onclick = aiStop;
+  btn.textContent = '⏹ Dừng'; btn.onclick = aiStop;
   const tick = () => {
     if (!aiRun) return;
     const sec = Math.round((Date.now() - aiRun.callStart) / 1000);
-    panel.innerHTML = `<i>Kiểm lượt 2 — đang chờ ${prov.short} / ${escapeHtml(modelAtSend)}... ${sec} giây${aiRun.limitMs ? ' (tối đa ' + Math.round(aiRun.limitMs / 1000) + ')' : ''}${aiRun.phase === 'wait' ? ' · đang chờ thử lại do quá tải' : ''}. Bấm "Dừng" ở nút Gửi để huỷ.</i>`;
+    panel.innerHTML = `<i>Kiểm lượt 2 — đang chờ ${prov.short} / ${escapeHtml(modelAtSend)}... ${sec} giây${aiRun.limitMs ? ' (tối đa ' + Math.round(aiRun.limitMs / 1000) + ')' : ''}${aiRun.phase === 'wait' ? ' · đang chờ thử lại do quá tải' : ''}. Bấm "Dừng" để huỷ.</i>`;
   };
   tick();
   const timer = setInterval(tick, 1000);
@@ -336,6 +373,6 @@ async function aiPass2(){
   } finally {
     clearInterval(timer);
     aiRun = null;
-    btn.disabled = false; btn.textContent = 'Gửi'; btn.onclick = () => aiSend();
+    btn.disabled = false; btn.textContent = '🧪 Chạy duyệt lần 2'; btn.onclick = aiPass2;
   }
 }

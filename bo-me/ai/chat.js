@@ -506,11 +506,11 @@ function aiNangLucText(r){
 
 function aiRenderQuizTable(rows){
   if (!rows || !rows.length) return '<div class="empty-note">Không có câu hỏi nào trong phản hồi.</div>';
-  const head = `<tr><th>Bài</th><th>Câu hỏi</th><th>A</th><th>B</th><th>C</th><th>D</th><th>Đáp án</th><th>Nguồn</th><th>Level</th><th>Skill</th><th>Năng lực</th><th>Duyệt</th><th>Kiểm 2</th></tr>`;
+  const head = `<tr><th>Bài</th><th>Câu hỏi</th><th>A</th><th>B</th><th>C</th><th>D</th><th>Đáp án</th><th>Nguồn</th><th>Level</th><th>Skill</th><th>Năng lực</th><th>Kiểm 2</th></tr>`;
   const body = rows.map(r => `<tr>
     <td>${escapeHtml(r.bai||'')}</td><td>${escapeHtml(r.cauHoi||'')}</td>
     <td>${escapeHtml(r.A||'')}</td><td>${escapeHtml(r.B||'')}</td><td>${escapeHtml(r.C||'')}</td><td>${escapeHtml(r.D||'')}</td>
-    <td>${escapeHtml(r.dapAnDung||'')}</td><td>${escapeHtml(r.nguon||'')}</td><td>${escapeHtml(String(r.level||''))}</td><td>${escapeHtml(r.skill||'')}</td><td>${escapeHtml(aiNangLucText(r))}</td>${typeof aiReviewCellsHtml === 'function' ? aiReviewCellsHtml(r) : '<td></td><td></td>'}
+    <td>${escapeHtml(r.dapAnDung||'')}</td><td>${escapeHtml(r.nguon||'')}</td><td>${escapeHtml(String(r.level||''))}</td><td>${escapeHtml(r.skill||'')}</td><td>${escapeHtml(aiNangLucText(r))}</td>${typeof aiCheckCellHtml === 'function' ? aiCheckCellHtml(r) : '<td></td>'}
   </tr>`).join('');
   return `<table class="ai-quiz-table">${head}${body}</table>`;
 }
