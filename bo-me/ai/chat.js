@@ -567,6 +567,13 @@ function aiHandleKeydown(event){
 }
 
 // Lượt gửi đang chạy (để hiện đồng hồ chờ và cho phép bấm "Dừng"). null = không có lượt nào đang chạy.
+// Báo cho model biết mỗi PDF đính kèm là trang nào của file GỐC, và quy tắc ghi nguồn: tên file + số trang đếm trong file gốc (không phải số in ở chân trang)
+function aiPdfNote(pdfs){
+  return `[PDF đính kèm theo thứ tự: ${pdfs.map((a, i) => a.meta
+      ? `(${i + 1}) "${a.meta.fileName}" — chỉ gồm trang ${a.meta.from}–${a.meta.to} của file gốc; trang đầu tiên của phần đính kèm là trang ${a.meta.from} của file gốc`
+      : `(${i + 1}) ${a.label}`).join('; ')}]\n`
+    + `[QUY TẮC GHI NGUỒN: ghi "<tên file> tr.<số>" — số trang là SỐ THỨ TỰ trang trong FILE GỐC (đếm từ trang đầu file PDF), tính theo cách đánh dấu ở trên. KHÔNG dùng số in ở chân trang sách, KHÔNG dùng số đếm trong phần đính kèm.]\n\n`;
+}
 let aiRun = null;
 function aiStop(){ if (aiRun){ aiRun.cancelled = true; aiRun.ctl.abort(); } }
 
@@ -730,7 +737,7 @@ async function aiSend(){
   const hasDocs = pdfs.length || texts.length;
   const textForModel = ctx.text
     + texts.map(a => `=== TÀI LIỆU: ${a.label} ===\n${a.text}\n\n`).join('')
-    + (pdfs.length ? `[PDF đính kèm theo thứ tự: ${pdfs.map((a, i) => `(${i + 1}) ${a.label}`).join('; ')}]\n\n` : '')
+    + (pdfs.length ? aiPdfNote(pdfs) : '')
     + (hasDocs ? '[Câu hỏi lấy từ tài liệu nào phải ghi rõ tên tài liệu + trang/mục ở cột nguồn; không bịa nội dung không có trong tài liệu.]\n\n' : '')
     + (ctx.text || hasDocs ? '=== YÊU CẦU ===\n' : '') + userText;
   const currentParts = [

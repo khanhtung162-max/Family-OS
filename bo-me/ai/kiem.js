@@ -58,7 +58,7 @@ function aiBookOf(text){
   return b === 'GIÁO ÁN' ? 'SGV' : b;   // quy ước: giáo án tính vào phần SGV
 }
 // "SGK tr.12" / "SBT tr.8–9" / "AI (dựa SGK tr.12)" / "SGK tr.12 (soạn lại)" / "... không rõ trang"
-const AI_NGUON_ITEM_RE = /^(AI \(dựa (SGK|SBT|SGV) tr\.\d+([–-]\d+)?\)|(SGK|SBT|SGV|Giáo án)( [^,;]*?)? tr\.\d+([–-]\d+)?( \(soạn lại\))?|(SGK|SBT|SGV|Giáo án)[^,;]*không rõ trang)$/;
+const AI_NGUON_ITEM_RE = /^(AI \(dựa (SGK|SBT|SGV)[^()]*? tr\.\d+([–-]\d+)?\)|(SGK|SBT|SGV|Giáo án)( [^,;]*?)? tr\.\d+([–-]\d+)?( \(soạn lại\))?|(SGK|SBT|SGV|Giáo án)[^,;]*không rõ trang)$/;
 function aiNguonItems(s){ return String(s || '').split(/\s*;\s*|\s*,\s*(?=(?:AI|SGK|SBT|SGV|Giáo án))/).map(x => x.trim()).filter(Boolean); }
 function aiNguonPages(s){
   const out = [];
@@ -224,7 +224,7 @@ const AI_PASS2_INSTRUCTION =
   'Chỉ dựa vào tài liệu đính kèm (SGK/SBT/SGV, các trang đã cắt) và quy ước ở trên. Với TỪNG câu trong danh sách:\n' +
   '1) dapAnChon: tự giải rồi chọn đúng MỘT đáp án A/B/C/D. Nếu không xác định được từ nguồn, hoặc có hai đáp án cùng đúng, hoặc không đáp án nào đúng thì ghi "KHÔNG XÁC ĐỊNH" và nêu lý do ở vanDe.\n' +
   '2) coTrongNguon: nội dung câu có trong tài liệu đính kèm hay không (true/false).\n' +
-  '3) trangThamChieu: tên tài liệu + trang theo thứ tự trang trong file PDF đính kèm (không phải số in trên sách). Không thấy thì ghi "không rõ" — tuyệt đối không bịa số trang.\n' +
+  '3) trangThamChieu: tên file + số trang trong FILE GỐC, theo cách đánh dấu ở phần mô tả PDF đính kèm (ví dụ "SGK Toán 6.pdf tr.7"; không dùng số in ở chân trang). Không thấy thì ghi "không rõ" — tuyệt đối không bịa số trang.\n' +
   '4) levelDeXuat: 1, 2 hoặc 3 theo bảng Level của môn trong quy ước.\n' +
   '5) vanDe: nêu ngắn gọn nếu câu mơ hồ, có phương án nhiễu vô lý, trùng ý với câu khác, diễn đạt dễ hiểu nhầm hoặc sai so với nguồn; để trống nếu câu ổn.\n' +
   'KHÔNG sửa hay viết lại câu. Chỉ trả JSON đúng schema, mỗi câu một mục, stt đúng số thứ tự đã gửi.';
@@ -234,7 +234,8 @@ function aiPass2Text(items, ctxText, texts){
     const r = it.r;
     return `${i + 1}. [Mã bài: ${r.bai || '?'}]\n${r.cauHoi}\nA. ${r.A}\nB. ${r.B}\nC. ${r.C}\nD. ${r.D}`;
   }).join('\n\n');
-  return ctxText + texts.map(a => `=== TÀI LIỆU: ${a.label} ===\n${a.text}\n\n`).join('')
+  const pdfs = (typeof aiAttachments !== 'undefined' ? aiAttachments : []).filter(a => a.kind === 'pdf');
+  return ctxText + texts.map(a => `=== TÀI LIỆU: ${a.label} ===\n${a.text}\n\n`).join('') + (pdfs.length ? aiPdfNote(pdfs) : '')
     + `=== YÊU CẦU ===\n${AI_PASS2_INSTRUCTION}\n\n=== DANH SÁCH ${items.length} CÂU (không kèm đáp án) ===\n${qs}`;
 }
 
@@ -250,7 +251,13 @@ function aiPass2Flags(res, it){
   if ([1,2,3].includes(lvd) && [1,2,3].includes(lv) && Math.abs(lvd - lv) >= 1) soft.push(`AI 2 đề xuất Level ${lvd}, người soạn gắn Level ${lv}`);
   const vd = String(res.vanDe || '').trim();
   if (vd && !/^(không|ổn|ok|none|-)/i.test(vd) && !hard.some(h => h.includes(vd))) soft.push('AI 2: ' + vd);
-  if (res.trangThamChieu && !/không rõ/i.test(res.trangThamChieu)) soft.push('Trang AI 2 thấy: ' + res.trangThamChieu);
+  if (res.trangThamChieu && !/không rõ/i.test(res.trangThamChieu)){
+    soft.push('Trang AI 2 thấy: ' + res.trangThamChieu);
+    // Đối chiếu ngược: trang AI 2 tự tìm ra phải khớp trang ghi ở cột Nguồn của câu (lệch quá 1 trang = cờ)
+    const p2 = (String(res.trangThamChieu).match(/tr\.?\s*(\d+)/i) || String(res.trangThamChieu).match(/(\d+)\s*$/) || [])[1];
+    const mine = aiNguonPages(r.nguon).map(x => x[1]);
+    if (p2 && mine.length && !mine.some(m => Math.abs(m - Number(p2)) <= 1)) hard.push(`Trang AI 2 tìm thấy (${p2}) lệch cột Nguồn (${mine.join(', ')})`);
+  }
   return { hard, soft, pick, ref: res.trangThamChieu || '' };
 }
 
