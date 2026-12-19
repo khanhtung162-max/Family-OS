@@ -131,8 +131,8 @@ function aiFromChatCompletions(d){
 function aiOpenAICompat(cfg){
   return Object.assign({
     tested: false, files: false, timeoutFile: 150000, timeoutText: 90000,
-    request(apiKey, model, contents){
-      const sys = 'Chỉ trả về DUY NHẤT một đối tượng JSON hợp lệ (json), không thêm chữ nào ngoài JSON, đúng schema sau:\n' + JSON.stringify(aiSchemaToJson(AI_QUIZ_SCHEMA));
+    request(apiKey, model, contents, level, schema = AI_QUIZ_SCHEMA){
+      const sys = 'Chỉ trả về DUY NHẤT một đối tượng JSON hợp lệ (json), không thêm chữ nào ngoài JSON, đúng schema sau:\n' + JSON.stringify(aiSchemaToJson(schema));
       return {
         url: cfg.url,
         headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + apiKey },
@@ -149,11 +149,11 @@ const AI_PROVIDERS = {
     keyLabel: 'Gemini API key', keyPlaceholder: 'AIzaSy...',
     models: [GEMINI_MODEL, 'gemini-3.5-flash-lite'],
     files: true, timeoutFile: 180000, timeoutText: 45000,
-    request(apiKey, model, contents, level){
+    request(apiKey, model, contents, level, schema = AI_QUIZ_SCHEMA){
       return {
         url: `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
         headers: { 'Content-Type': 'application/json' },
-        body: { contents, generationConfig: { responseMimeType: "application/json", responseSchema: AI_QUIZ_SCHEMA, ...(level ? { thinkingConfig: { thinkingLevel: level } } : {}) } }
+        body: { contents, generationConfig: { responseMimeType: "application/json", responseSchema: schema, ...(level ? { thinkingConfig: { thinkingLevel: level } } : {}) } }
       };
     },
     toGemini: d => d
@@ -163,7 +163,7 @@ const AI_PROVIDERS = {
     keyLabel: 'Anthropic (Claude) API key', keyPlaceholder: 'sk-ant-...',
     models: ['claude-sonnet-5-5', 'claude-opus-5-5', 'claude-haiku-5-5', 'claude-fable-5-2'],
     files: true, timeoutFile: 150000, timeoutText: 90000,
-    request(apiKey, model, contents){
+    request(apiKey, model, contents, level, schema = AI_QUIZ_SCHEMA){
       const messages = contents.map(c => ({
         role: c.role === 'model' ? 'assistant' : 'user',
         content: c.parts.map(p => p.inline_data
@@ -179,8 +179,8 @@ const AI_PROVIDERS = {
         body: {
           model, max_tokens: 16000, messages,
           // Ép Claude trả đúng schema qua "tool" bắt buộc (cách ổn định nhất để có JSON có cấu trúc)
-          tools: [{ name: 'ghi_cau_hoi', description: 'Ghi danh sách câu hỏi trắc nghiệm đã soạn đúng theo schema.', input_schema: aiSchemaToJson(AI_QUIZ_SCHEMA) }],
-          tool_choice: { type: 'tool', name: 'ghi_cau_hoi' }
+          tools: [{ name: schema === AI_QUIZ_SCHEMA ? 'ghi_cau_hoi' : 'ghi_ket_qua', description: 'Ghi kết quả đúng theo schema.', input_schema: aiSchemaToJson(schema) }],
+          tool_choice: { type: 'tool', name: schema === AI_QUIZ_SCHEMA ? 'ghi_cau_hoi' : 'ghi_ket_qua' }
         }
       };
     },
@@ -203,13 +203,13 @@ const AI_PROVIDERS = {
     keyLabel: 'OpenAI API key', keyPlaceholder: 'sk-...',
     models: ['gpt-4.1'],
     files: true, timeoutFile: 150000, timeoutText: 90000,
-    request(apiKey, model, contents){
+    request(apiKey, model, contents, level, schema = AI_QUIZ_SCHEMA){
       return {
         url: 'https://api.openai.com/v1/chat/completions',
         headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + apiKey },
         body: {
           model, messages: aiToChatMessages(contents, true),
-          response_format: { type: 'json_schema', json_schema: { name: 'quiz', schema: aiSchemaToJson(AI_QUIZ_SCHEMA), strict: false } }
+          response_format: { type: 'json_schema', json_schema: { name: schema === AI_QUIZ_SCHEMA ? 'quiz' : 'ketqua', schema: aiSchemaToJson(schema), strict: false } }
         }
       };
     },
@@ -221,8 +221,8 @@ const AI_PROVIDERS = {
     models: ['deepseek-flash', 'deepseek-v4-pro'],
     files: false,   // API chat của DeepSeek chỉ nhận chữ: KHÔNG gửi được PDF đính kèm (SGK dạng ảnh quét cũng không đọc được)
     timeoutFile: 90000, timeoutText: 90000,
-    request(apiKey, model, contents){
-      const sys = 'Chỉ trả về DUY NHẤT một đối tượng JSON hợp lệ (json), không thêm chữ nào ngoài JSON, đúng schema sau:\n' + JSON.stringify(aiSchemaToJson(AI_QUIZ_SCHEMA));
+    request(apiKey, model, contents, level, schema = AI_QUIZ_SCHEMA){
+      const sys = 'Chỉ trả về DUY NHẤT một đối tượng JSON hợp lệ (json), không thêm chữ nào ngoài JSON, đúng schema sau:\n' + JSON.stringify(aiSchemaToJson(schema));
       return {
         url: 'https://api.deepseek.com/chat/completions',
         headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + apiKey },
@@ -506,11 +506,11 @@ function aiNangLucText(r){
 
 function aiRenderQuizTable(rows){
   if (!rows || !rows.length) return '<div class="empty-note">Không có câu hỏi nào trong phản hồi.</div>';
-  const head = `<tr><th>Bài</th><th>Câu hỏi</th><th>A</th><th>B</th><th>C</th><th>D</th><th>Đáp án</th><th>Nguồn</th><th>Level</th><th>Skill</th><th>Năng lực</th></tr>`;
+  const head = `<tr><th>Bài</th><th>Câu hỏi</th><th>A</th><th>B</th><th>C</th><th>D</th><th>Đáp án</th><th>Nguồn</th><th>Level</th><th>Skill</th><th>Năng lực</th><th>Duyệt</th><th>Kiểm 2</th></tr>`;
   const body = rows.map(r => `<tr>
     <td>${escapeHtml(r.bai||'')}</td><td>${escapeHtml(r.cauHoi||'')}</td>
     <td>${escapeHtml(r.A||'')}</td><td>${escapeHtml(r.B||'')}</td><td>${escapeHtml(r.C||'')}</td><td>${escapeHtml(r.D||'')}</td>
-    <td>${escapeHtml(r.dapAnDung||'')}</td><td>${escapeHtml(r.nguon||'')}</td><td>${escapeHtml(String(r.level||''))}</td><td>${escapeHtml(r.skill||'')}</td><td>${escapeHtml(aiNangLucText(r))}</td>
+    <td>${escapeHtml(r.dapAnDung||'')}</td><td>${escapeHtml(r.nguon||'')}</td><td>${escapeHtml(String(r.level||''))}</td><td>${escapeHtml(r.skill||'')}</td><td>${escapeHtml(aiNangLucText(r))}</td>${typeof aiReviewCellsHtml === 'function' ? aiReviewCellsHtml(r) : '<td></td><td></td>'}
   </tr>`).join('');
   return `<table class="ai-quiz-table">${head}${body}</table>`;
 }
@@ -572,7 +572,7 @@ function aiStop(){ if (aiRun){ aiRun.cancelled = true; aiRun.ctl.abort(); } }
 
 // Gọi AI 1 lần (theo nhà cung cấp + model đang chọn), có timeout riêng. Trả về { ok, status, data, ms } hoặc ném lỗi (mạng/timeout).
 // data luôn ở dạng Gemini (candidates/usageMetadata) nếu ok; nếu lỗi thì data.error.message.
-async function aiCallOnce(apiKey, contents, thinkingLevel, prov, model){
+async function aiCallOnce(apiKey, contents, thinkingLevel, prov, model, schema){
   const controller = new AbortController();
   // Có PDF đính kèm thì AI đọc lâu hơn -> thời gian chờ dài hơn (Gemini: 180 giây có PDF / 45 giây không PDF, như trước)
   const hasFile = contents.some(c => c.parts.some(p => p.inline_data));
@@ -584,7 +584,7 @@ async function aiCallOnce(apiKey, contents, thinkingLevel, prov, model){
     if (aiRun.cancelled) controller.abort(); else aiRun.ctl.signal.addEventListener('abort', () => controller.abort(), { once: true });
   }
   try {
-    const req = prov.request(apiKey, model, contents, thinkingLevel);
+    const req = prov.request(apiKey, model, contents, thinkingLevel, schema);
     const res = await fetch(req.url, { method: 'POST', headers: req.headers, body: JSON.stringify(req.body), signal: controller.signal });
     const raw = await res.text();
     let data;
@@ -606,13 +606,13 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 // Tự động thử lại khi gặp lỗi quá tải (503/UNAVAILABLE hoặc "high demand") — KHÔNG thử lại các lỗi khác
 // (sai key, hết quota, bị chặn an toàn...) vì thử lại không giúp ích gì trong các trường hợp đó.
 // Thời gian nghỉ tăng dần: 3s → 6s → 12s (exponential backoff), tối đa 3 lần thử lại.
-async function aiCallWithRetry(apiKey, contents, onRetryNotice, prov = aiProv(), model = aiModelNow()){
+async function aiCallWithRetry(apiKey, contents, onRetryNotice, prov = aiProv(), model = aiModelNow(), schema){
   const delays = [3000, 6000, 12000];
   let lastResult = null;
 
   for (let attempt = 0; attempt <= delays.length; attempt++){
     if (aiRun){ aiRun.attempt = attempt + 1; aiRun.total = delays.length + 1; }
-    lastResult = await aiCallOnce(apiKey, contents, aiThinkingLevelNow(), prov, model);
+    lastResult = await aiCallOnce(apiKey, contents, aiThinkingLevelNow(), prov, model, schema);
     if (lastResult.ok) return lastResult;
 
     const msg = (lastResult.data && lastResult.data.error && lastResult.data.error.message) || '';
