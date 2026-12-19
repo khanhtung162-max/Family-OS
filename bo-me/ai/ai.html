@@ -28,24 +28,6 @@
       <div class="ai-drivebar" id="aiSessionNotice" style="display:none;"></div>
       <div class="ai-drivebar" id="aiDriveBar"></div>
 
-    <!-- Duyệt lần 2: AI kiểm riêng (chọn nhà cung cấp / model / key riêng, độc lập với AI đang soạn). Chỉ gắn cờ, không sửa câu. -->
-      <details class="ai-p2" id="aiP2Panel" open>
-        <summary class="ai-p2-head"><b>Duyệt lần 2</b> <span class="who">AI kiểm riêng — giải mù lại từng câu, chỉ gắn cờ ⚠ ở cột "Kiểm 2", không sửa câu nào.</span></summary>
-        <div class="ai-p2-body">
-          <label>AI duyệt</label>
-          <select id="aiP2Prov"></select>
-          <select id="aiP2Model"></select>
-          <input type="text" id="aiP2Custom" placeholder="gõ mã model" style="display:none;">
-          <label id="aiP2KeyLabel">API key (dán mỗi lần dùng, không lưu)</label>
-          <input type="password" id="aiP2Key" placeholder="key của AI duyệt">
-          <label>Mã bài cần kiểm</label>
-          <div id="aiP2Codes" class="ai-p2-codes"></div>
-          <div class="row"><button class="btn small" onclick="aiRunMechanicalCheck()">🔎 Kiểm cơ học (miễn phí)</button></div>
-          <div class="row"><button class="btn" id="aiP2Run" onclick="aiPass2()">🧪 Chạy duyệt lần 2</button></div>
-          <div id="aiCheckPanel" class="ai-p2-out"></div>
-        </div>
-      </details>
-
       <div class="ai-chat" id="aiChat"></div>
 
       <div class="ai-inputbar">
@@ -58,6 +40,20 @@
       <div class="ai-actions">
         <button class="btn small" onclick="aiClearChat()">Xoá phiên này</button>
         <button class="btn small" onclick="aiExportOpen()">Xuất CSV 18 cột…</button>
+      </div>
+
+      <!-- Duyệt lần 2: một hàng ở dưới cùng. AI duyệt chọn riêng (nhà cung cấp / model / key), chỉ gắn cờ ở cột "Kiểm 2", không sửa câu. -->
+      <div class="ai-p2" id="aiP2Bar">
+        <div class="ai-p2-row">
+          <b>Duyệt lần 2</b>
+          <select id="aiP2Prov" title="AI duyệt"></select>
+          <select id="aiP2Model" title="Model duyệt"></select>
+          <input type="text" id="aiP2Custom" placeholder="gõ mã model" style="display:none;">
+          <input type="password" id="aiP2Key" placeholder="API key của AI duyệt (dán mỗi lần, không lưu)">
+          <button class="btn small" id="aiP2Run" onclick="aiPass2()" title="Kiểm toàn bộ câu trong phiên này; chỉ gắn cờ ở cột Kiểm 2, không sửa câu nào">Chạy</button>
+          <button class="btn small" onclick="aiRunMechanicalCheck()" title="Máy kiểm định dạng, tỉ lệ, trang — miễn phí">Kiểm cơ học</button>
+        </div>
+        <div id="aiCheckPanel" class="ai-p2-out"></div>
       </div>
     </div>
 

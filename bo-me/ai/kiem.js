@@ -179,8 +179,7 @@ function aiP2FillModels(pid, wanted){
   else if (wanted){ m.value = AI_CUSTOM_MODEL; cus.value = wanted; }
   else { m.value = prov.models[0]; cus.value = ''; }
   cus.style.display = (m.value === AI_CUSTOM_MODEL) ? '' : 'none';
-  document.getElementById('aiP2KeyLabel').textContent = prov.keyLabel + ' (dán mỗi lần dùng, không lưu)';
-  document.getElementById('aiP2Key').placeholder = prov.keyPlaceholder;
+  document.getElementById('aiP2Key').placeholder = prov.keyLabel + ' (dán mỗi lần, không lưu)';
 }
 function aiP2Init(){
   const ps = document.getElementById('aiP2Prov');
@@ -217,6 +216,12 @@ if (typeof aiRenderSessionChat === 'function'){
 }
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', aiP2Init); else aiP2Init();
 
+// Kết quả chi tiết hiện thành 1 tin trong khung chat (không chiếm chỗ ở khung chính); hàng Duyệt lần 2 chỉ có 1 dòng trạng thái.
+function aiP2Out(title, body){
+  const st = document.getElementById('aiCheckPanel');
+  if (st) st.textContent = String(title).replace(/<[^>]+>/g, '').slice(0, 140);
+  return aiAppendMsg('model', aiCheckPanelHtml(title, body));
+}
 function aiCheckPanelHtml(title, body){
   return `<div class="who"><b>${title}</b></div>${body}`;
 }
@@ -227,7 +232,7 @@ function aiRunMechanicalCheck(){
   if (!items.length){ alert('Chưa có câu nào để kiểm (tick mã bài ở khung Duyệt lần 2).'); return; }
   const { lines, flags } = aiMechanicalCheck(items);
   const bad = lines.filter(l => !l.ok).length;
-  panel.innerHTML = aiCheckPanelHtml(`Kiểm bước đầu — ${items.length} câu (máy kiểm, không sửa gì): ${bad ? bad + ' mục lệch · ' : ''}${flags.length} cờ ở từng câu`,
+  aiP2Out(`Kiểm bước đầu — ${items.length} câu (máy kiểm, không sửa gì): ${bad ? bad + ' mục lệch · ' : ''}${flags.length} cờ ở từng câu`,
     `<div>${lines.map(l => `<div style="${l.ok ? '' : 'color:var(--danger);'}">${l.ok ? '✓' : '⚠'} ${escapeHtml(l.text)}</div>`).join('')}</div>` +
     (flags.length ? `<div class="who" style="margin-top:6px;">Cờ ở từng câu (STT như trong CSV):</div><div style="max-height:200px;overflow-y:auto;">${flags.slice(0, 80).map(f => `<div>Câu ${f.n}: ${escapeHtml(f.text)}</div>`).join('')}${flags.length > 80 ? `<div class="who">… và ${flags.length - 80} cờ nữa</div>` : ''}</div>`
       : '<div class="who">Không có cờ ở từng câu.</div>') +
@@ -329,7 +334,7 @@ async function aiPass2(){
   const tick = () => {
     if (!aiRun) return;
     const sec = Math.round((Date.now() - aiRun.callStart) / 1000);
-    panel.innerHTML = `<i>Kiểm lượt 2 — đang chờ ${prov.short} / ${escapeHtml(modelAtSend)}... ${sec} giây${aiRun.limitMs ? ' (tối đa ' + Math.round(aiRun.limitMs / 1000) + ')' : ''}${aiRun.phase === 'wait' ? ' · đang chờ thử lại do quá tải' : ''}. Bấm "Dừng" để huỷ.</i>`;
+    panel.textContent = `Đang chờ ${prov.short} / ${modelAtSend}... ${sec} giây${aiRun.limitMs ? ' (tối đa ' + Math.round(aiRun.limitMs / 1000) + ')' : ''}${aiRun.phase === 'wait' ? ' · đang chờ thử lại do quá tải' : ''}. Bấm Dừng để huỷ.`;
   };
   tick();
   const timer = setInterval(tick, 1000);
@@ -338,13 +343,13 @@ async function aiPass2(){
     clearInterval(timer);
     if (!ok){
       const msg = (data && data.error && data.error.message) || `Lỗi HTTP ${status}`;
-      panel.innerHTML = aiCheckPanelHtml('Kiểm lượt 2 — không chạy được', `<div class="err">${aiFormatErrorHtml(msg)}</div>`);
+      aiP2Out('Kiểm lượt 2 — không chạy được', `<div class="err">${aiFormatErrorHtml(msg)}</div>`);
       return;
     }
     const cand = data.candidates && data.candidates[0];
     const rawText = ((cand && cand.content && cand.content.parts) || []).filter(p => p && p.text && !p.thought).map(p => p.text).join('');
     let parsed;
-    try { parsed = JSON.parse(rawText); } catch(e){ panel.innerHTML = aiCheckPanelHtml('Kiểm lượt 2 — JSON không hợp lệ', '<div class="err">AI trả về JSON không đọc được. Thử chạy lại.</div>'); return; }
+    try { parsed = JSON.parse(rawText); } catch(e){ aiP2Out('Kiểm lượt 2 — JSON không hợp lệ', '<div class="err">AI trả về JSON không đọc được. Thử chạy lại.</div>'); return; }
     const list = Array.isArray(parsed.ketQua) ? parsed.ketQua : [];
     const checks = aiSessionChecks(true), at = Date.now();
     let covered = 0;
@@ -359,17 +364,16 @@ async function aiPass2(){
     const missingN = items.length - covered;
     const hardN = items.filter(it => (checks[aiQHash(it.r)] || {}).hard && checks[aiQHash(it.r)].hard.length).length;
     const rows = items.map((it, i) => ({ i, c: checks[aiQHash(it.r)] })).filter(x => x.c && (x.c.hard.length || x.c.soft.length));
-    panel.innerHTML = aiCheckPanelHtml(`Kiểm lượt 2 xong — ${prov.short} / ${escapeHtml(modelAtSend)} — ${covered}/${items.length} câu có kết quả, ${hardN} câu bị gắn cờ ⚠ (chỉ báo, không có gì bị sửa)`,
+    { const session = aiGetCurrentSession(); if (session) aiRenderSessionChat(session); }   // vẽ lại bảng (cột Kiểm 2) TRƯỚC, rồi mới thêm tin kết quả
+    aiP2Out(`Kiểm lượt 2 xong — ${prov.short} / ${escapeHtml(modelAtSend)} — ${covered}/${items.length} câu có kết quả, ${hardN} câu bị gắn cờ ⚠ (chỉ báo, không có gì bị sửa)`,
       (missingN ? `<div class="err">AI 2 bỏ sót ${missingN} câu — chạy lại để kiểm đủ.</div>` : '') +
       (rows.length ? `<div style="max-height:240px;overflow-y:auto;">${rows.map(x => `<div style="margin-bottom:4px;"><b>Câu ${x.i + 1}</b> (${escapeHtml(items[x.i].r.bai || '')}): ${x.c.hard.map(t => `<span style="color:var(--danger);">⚠ ${escapeHtml(t)}</span>`).concat(x.c.soft.map(t => `ℹ ${escapeHtml(t)}`)).join(' · ')}</div>`).join('')}</div>`
         : '<div>AI 2 không gắn cờ câu nào.</div>') +
       `<div class="who" style="margin-top:6px;">Cột "Kiểm 2" trong bảng đã cập nhật. AI 2 cũng có thể sai: câu bị gắn cờ cần người đọc lại với sách, câu không cờ vẫn cần người duyệt.</div>`);
-    const session = aiGetCurrentSession();
-    if (session) aiRenderSessionChat(session);
   } catch(err){
     clearInterval(timer);
-    if (err.name === 'AbortError') panel.innerHTML = aiCheckPanelHtml('Kiểm lượt 2', '<div>Đã dừng (hoặc quá thời gian chờ).</div>');
-    else panel.innerHTML = aiCheckPanelHtml('Kiểm lượt 2 — lỗi kết nối', `<div class="err">${escapeHtml(err.message)}</div>`);
+    if (err.name === 'AbortError') aiP2Out('Kiểm lượt 2', '<div>Đã dừng (hoặc quá thời gian chờ).</div>');
+    else aiP2Out('Kiểm lượt 2 — lỗi kết nối', `<div class="err">${escapeHtml(err.message)}</div>`);
   } finally {
     clearInterval(timer);
     aiRun = null;
