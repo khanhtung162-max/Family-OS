@@ -76,8 +76,7 @@ function aiCtxRender(){
   if (!bar) return;
   const subjects = [...new Set(LESSONS.map(l => l["Subject"]).filter(Boolean))];
   const inSubject = LESSONS.filter(l => l["Subject"] === aiCtx.subject && l["Lesson code"]);
-  const chapters = [...new Set(inSubject.map(l => aiChapterOf(l["Lesson code"])).filter(Boolean))];
-  const lessons = inSubject.filter(l => aiChapterOf(l["Lesson code"]) === aiCtx.chapter);
+  const lessons = inSubject;   // cả môn: chương đã nằm trong mã bài nên không cần ô chọn chương
   const nameOf = c => (LESSONS.find(l => l["Lesson code"] === c) || {})["Lesson name"] || '';
   const info = aiCtx.codes.length ? aiBuildLessonContext() : null;
 
@@ -86,15 +85,10 @@ function aiCtxRender(){
         <option value="">— Môn —</option>
         ${subjects.map(s => `<option ${s===aiCtx.subject?'selected':''}>${escapeHtml(s)}</option>`).join('')}
       </select>
-      <select onchange="aiCtxSetChapter(this.value)" ${aiCtx.subject ? '' : 'disabled'}>
-        <option value="">— Chương —</option>
-        ${chapters.map(c => `<option ${c===aiCtx.chapter?'selected':''}>${escapeHtml(c)}</option>`).join('')}
-      </select>
-      ${aiCtx.chapter ? `<button class="btn small" onclick="aiCtxSelectAll()">Tích cả chương</button>` : ''}
       ${aiCtx.codes.length ? `<button class="btn small" onclick="aiCtxClear()">Bỏ hết</button>` : ''}
     </div>
-    ${aiCtx.chapter ? `<div class="row" style="align-items:flex-start;">
-      <div style="display:flex;flex-direction:column;gap:2px;max-height:150px;overflow-y:auto;border:1px solid var(--line);border-radius:6px;padding:6px 8px;background:var(--paper-raised);">
+    ${aiCtx.subject ? `<div class="row" style="align-items:flex-start;">
+      <div style="display:flex;flex-direction:column;gap:2px;max-height:200px;overflow-y:auto;border:1px solid var(--line);border-radius:6px;padding:6px 8px;background:var(--paper-raised);">
         ${lessons.map(l => { const c = l["Lesson code"]; return `<label style="white-space:nowrap;"><input type="checkbox" ${aiCtx.codes.includes(c)?'checked':''} onchange="aiCtxToggle(this.dataset.c, this.checked)" data-c="${escapeHtml(c)}"> ${escapeHtml(c + ' — ' + (l["Lesson name"]||''))}</label>`; }).join('')}
       </div>
       ${aiCtx.codes.length ? `<div style="display:flex;flex-direction:column;gap:3px;">
@@ -108,7 +102,7 @@ function aiCtxRender(){
     </div>` : ''}
     <div class="who" style="font-size:11px;">${info
       ? `Gửi kèm mọi tin nhắn: ${aiCtx.codes.length} mã bài từ Lessons + ${info.lessonSkillCount} dòng Skill của các bài + master list ${info.masterCount} Skill môn ${escapeHtml(aiCtx.subject)}. Một lô tối đa ${AI_CTX_MAX_QUESTIONS} câu — số câu tính theo quy ước (mỗi skill ≥ 5 câu, cả bài ≥ 10 câu), chọn ít mã bài lại nếu vượt.`
-      : 'Chọn môn → chương → tích các mã bài cần soạn cùng một lượt; Gemini tự nhận mã bài, YCCĐ và danh sách Skill từ Sheet, không cần gõ tay.'}</div>`;
+      : 'Chọn môn → tích các mã bài cần soạn cùng một lượt; Gemini tự nhận mã bài, YCCĐ và danh sách Skill từ Sheet, không cần gõ tay.'}</div>`;
 }
 
 // Chuyển 1 dòng dữ liệu thành "Cột: giá trị" (bỏ ô trống) — không phụ thuộc tên cột YCCĐ cụ thể
