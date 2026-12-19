@@ -93,8 +93,8 @@ function aiDriveRender(){
         html += `<div class="who">Chọn tab cần gửi kèm:</div><div class="row">` +
           aiDrive.sheets.map((sh, i) => `<label style="white-space:nowrap;"><input type="checkbox" class="aiSheetTab" value="${i}" ${sh.rows.length > 1 ? '' : 'disabled'}>
              ${escapeHtml(sh.name)} <span class="who">(${Math.max(sh.rows.length - 1, 0)} dòng)</span></label>`).join(' ') + `</div>`;
-        html += `<div class="row"><label><input type="checkbox" id="aiSheetFilter" ${aiCtx.code ? 'checked' : 'disabled'}>
-                   Chỉ lấy dòng tiêu đề + các dòng có chứa mã bài đang soạn${aiCtx.code ? `: <b>${escapeHtml(aiCtx.code)}</b>` : ' (chưa chọn bài ở thanh 🎯)'}</label>
+        html += `<div class="row"><label><input type="checkbox" id="aiSheetFilter" ${aiCtx.codes.length ? 'checked' : 'disabled'}>
+                   Chỉ lấy dòng tiêu đề + các dòng có chứa mã bài đang soạn${aiCtx.codes.length ? `: <b>${escapeHtml(aiCtx.codes.join(', '))}</b>` : ' (chưa chọn bài ở thanh 🎯)'}</label>
                  <button class="btn small" onclick="aiSheetAttach()" ${aiDrive.busy ? 'disabled' : ''}>📎 Đính kèm các tab đã chọn</button></div>`;
       }
     }
@@ -240,24 +240,24 @@ function aiSheetAttach(){
   try {
     const picked = [...document.querySelectorAll('.aiSheetTab:checked')].map(el => aiDrive.sheets[+el.value]);
     if (!picked.length) throw new Error('Chưa tích tab nào.');
-    const filterCode = document.getElementById('aiSheetFilter')?.checked ? aiCtx.code : '';
+    const filterCode = document.getElementById('aiSheetFilter')?.checked ? aiCtx.codes.slice() : [];
 
     const parts = picked.map(sh => {
       let rows = sh.rows;
-      if (filterCode){
-        rows = [rows[0], ...rows.slice(1).filter(r => r.some(c => String(c).includes(filterCode)))];
+      if (filterCode.length){
+        rows = [rows[0], ...rows.slice(1).filter(r => r.some(c => filterCode.some(code => aiCellHasCode(c, code))))];
       }
       return { name: sh.name, rows };
     });
     const empty = parts.filter(p => p.rows.length <= 1).map(p => p.name);
-    if (empty.length === parts.length) throw new Error(`Không tab nào có dòng chứa mã ${filterCode}. Bỏ tích lọc, hoặc kiểm tra lại mã bài.`);
+    if (empty.length === parts.length) throw new Error(`Không tab nào có dòng chứa mã ${filterCode.join(', ')}. Bỏ tích lọc, hoặc kiểm tra lại mã bài.`);
 
     const text = parts.filter(p => p.rows.length > 1)
-      .map(p => `--- Tab "${p.name}" (${p.rows.length - 1} dòng${filterCode ? `, lọc theo ${filterCode}` : ''}) ---\n${aiRowsToText(p.rows)}`).join('\n\n');
+      .map(p => `--- Tab "${p.name}" (${p.rows.length - 1} dòng${filterCode.length ? `, lọc theo ${filterCode.join(', ')}` : ''}) ---\n${aiRowsToText(p.rows)}`).join('\n\n');
     aiCheckTextRoom(text.length);
     const tabNames = parts.filter(p => p.rows.length > 1).map(p => p.name).join(', ');
-    aiAddAttachment({ kind: 'text', label: `${aiDrive.file.name} [${tabNames}]${filterCode ? ' · ' + filterCode : ''}`, text });
-    if (empty.length) aiDrive.error = `Lưu ý: tab ${empty.join(', ')} không có dòng nào chứa ${filterCode} nên không được gửi kèm.`;
+    aiAddAttachment({ kind: 'text', label: `${aiDrive.file.name} [${tabNames}]${filterCode.length ? ' · ' + filterCode.join('+') : ''}`, text });
+    if (empty.length) aiDrive.error = `Lưu ý: tab ${empty.join(', ')} không có dòng nào chứa ${filterCode.join(', ')} nên không được gửi kèm.`;
   } catch(err){
     aiDrive.error = 'Không đính kèm được: ' + err.message;
   } finally {

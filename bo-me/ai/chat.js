@@ -473,7 +473,12 @@ const AI_QUIZ_SCHEMA = {
           giaiThich:  { type: "STRING" },
           nguon:      { type: "STRING" },
           level:      { type: "INTEGER" },
-          skill:      { type: "STRING" }
+          skill:      { type: "STRING" },
+          tuDuyLapLuan:   { type: "INTEGER", description: "Bằng Level (1/2/3) — mọi câu đều gắn" },
+          moHinhHoa:      { type: "INTEGER", description: "1 nếu khớp bảng nhãn trong quy ước, không khớp thì bỏ trống" },
+          phanBien:       { type: "INTEGER", description: "Luôn bỏ trống ở giai đoạn này" },
+          giaoTiep:       { type: "INTEGER", description: "1 nếu khớp bảng nhãn trong quy ước, không khớp thì bỏ trống" },
+          giaiQuyetVanDe: { type: "INTEGER", description: "1 nếu khớp bảng nhãn trong quy ước, không khớp thì bỏ trống" }
         },
         required: ["cauHoi","A","B","C","D","dapAnDung","level"]
       }
@@ -492,13 +497,20 @@ function aiAppendMsg(role, contentHtml){
   return div;
 }
 
+function aiNangLucText(r){
+  const t = [];
+  if (r.tuDuyLapLuan != null && r.tuDuyLapLuan !== '') t.push('TD' + r.tuDuyLapLuan);
+  if (r.moHinhHoa) t.push('MH'); if (r.phanBien) t.push('PB'); if (r.giaoTiep) t.push('GT'); if (r.giaiQuyetVanDe) t.push('GQ');
+  return t.join(' ');
+}
+
 function aiRenderQuizTable(rows){
   if (!rows || !rows.length) return '<div class="empty-note">Không có câu hỏi nào trong phản hồi.</div>';
-  const head = `<tr><th>Bài</th><th>Câu hỏi</th><th>A</th><th>B</th><th>C</th><th>D</th><th>Đáp án</th><th>Nguồn</th><th>Level</th><th>Skill</th></tr>`;
+  const head = `<tr><th>Bài</th><th>Câu hỏi</th><th>A</th><th>B</th><th>C</th><th>D</th><th>Đáp án</th><th>Nguồn</th><th>Level</th><th>Skill</th><th>Năng lực</th></tr>`;
   const body = rows.map(r => `<tr>
     <td>${escapeHtml(r.bai||'')}</td><td>${escapeHtml(r.cauHoi||'')}</td>
     <td>${escapeHtml(r.A||'')}</td><td>${escapeHtml(r.B||'')}</td><td>${escapeHtml(r.C||'')}</td><td>${escapeHtml(r.D||'')}</td>
-    <td>${escapeHtml(r.dapAnDung||'')}</td><td>${escapeHtml(r.nguon||'')}</td><td>${escapeHtml(String(r.level||''))}</td><td>${escapeHtml(r.skill||'')}</td>
+    <td>${escapeHtml(r.dapAnDung||'')}</td><td>${escapeHtml(r.nguon||'')}</td><td>${escapeHtml(String(r.level||''))}</td><td>${escapeHtml(r.skill||'')}</td><td>${escapeHtml(aiNangLucText(r))}</td>
   </tr>`).join('');
   return `<table class="ai-quiz-table">${head}${body}</table>`;
 }
@@ -780,7 +792,7 @@ async function aiSend(){
       ${aiRenderQuizTable(aiLastQuizRows)}
       ${metaHtml}
     `;
-    aiPushTurn({ role: 'model', rawText, ghiChu: parsed.ghiChu || '', rows: aiLastQuizRows });
+    aiPushTurn({ role: 'model', rawText, ghiChu: parsed.ghiChu || '', rows: aiLastQuizRows, model: modelAtSend, pid: pidAtSend });
 
   } catch(err){
     thinkingEl.className = 'ai-msg error';
