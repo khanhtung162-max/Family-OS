@@ -282,9 +282,56 @@ function aiStoreSet(k, v){ try { localStorage.setItem(k, v); } catch(e){} }
 // ---------- Tải danh sách model theo key (không tốn lượt soạn: chỉ liệt kê, không sinh nội dung) ----------
 // Danh sách chỉ nằm trong bộ nhớ trang (không lưu, không kèm key). Chưa tải được thì dùng danh sách có sẵn trong AI_PROVIDERS.
 const aiModelListCache = {};
-function aiModelsFor(pid){
+// Hạn mức GÓI FREE chép tay từ trang rate limits của AI Studio (ảnh Tùng gửi 20/12/2026). API không trả các số này.
+// [tên đã chuẩn hoá (chữ thường, bỏ "gemini"), RPM, RPD, TPM]. Số 0 = không free → ẩn khỏi ô chọn.
+// Đổi model/hạn mức thì sửa bảng này (hoặc đưa danh sách mới cho Claude cập nhật). Model KHÔNG có trong bảng vẫn hiện, ở nhóm "chưa kiểm hạn mức".
+const AI_QUOTA_SEED = {
+  gemini: { asOf: '20/12/2026', rows: [
+    ['3.5 flash lite', 15, 500, 250000], ['3.1 flash lite', 15, 500, 250000],
+    ['3.8 flash', 5, 20, 250000], ['3.6 flash', 5, 20, 250000], ['3 flash', 5, 20, 250000],
+    ['4 hydrogen', 5, 20, 250000], ['helium', 5, 20, 250000], ['2.5 flash lite', 10, 20, 250000],
+    ['gemma 4 26b', 30, 14400, 16000], ['gemma 4 31b', 30, 14400, 16000],   // TPM 16K: 1 lượt có PDF (~13–40K token) vượt trần → ẩn
+    ['4 neon', 0, 0, 0], ['4 carbon', 0, 0, 0], ['3.1 pro', 0, 0, 0], ['2 flash', 0, 0, 0], ['2 flash lite', 0, 0, 0]
+  ] }
+};
+const AI_MIN_TPM_FOR_PDF = 50000;
+// "gemini-3.8-flash-preview-05-20" -> "3.8 flash"; "models/gemini-4-hydrogen" -> "4 hydrogen"
+function aiModelKey(id){
+  return String(id).toLowerCase().replace(/^models\//, '')
+    .replace(/-(preview(-[\w-]*)?|latest|it|\d{3}|\d{2}-\d{2}(-\d{2})?)$/, '')
+    .replace(/[-_\s]+/g, ' ').replace(/^gemini /, '').trim();
+}
+function aiQuotaOf(pid, id){
+  const seed = AI_QUOTA_SEED[pid]; if (!seed) return null;
+  const k = aiModelKey(id), r = seed.rows.find(x => x[0] === k);
+  return r ? { rpm: r[1], rpd: r[2], tpm: r[3] } : null;
+}
+// Các mục của ô chọn model: [{ value, label, disabled }]. Dùng chung cho ô soạn và ô Duyệt lần 2.
+function aiModelOptions(pid){
   const l = aiModelListCache[pid];
-  return (l && l.length) ? l : AI_PROVIDERS[pid].models;
+  const ids = (l && l.length) ? l : AI_PROVIDERS[pid].models;
+  const good = [], unknown = [];
+  ids.forEach(id => {
+    const q = aiQuotaOf(pid, id);
+    if (!q) { unknown.push({ value: id, label: id }); return; }
+    if (q.rpm <= 0 || q.rpd <= 0 || q.tpm < AI_MIN_TPM_FOR_PDF) return;   // không free hoặc không đủ cho lô có PDF → ẩn
+    good.push({ value: id, label: id + ' · ' + q.rpd.toLocaleString('en-US') + ' lượt/ngày · ' + q.rpm + '/phút', rpd: q.rpd, rpm: q.rpm });
+  });
+  good.sort((a, b) => b.rpd - a.rpd || b.rpm - a.rpm || b.value.localeCompare(a.value, undefined, { numeric: true }));
+  const out = good.slice();
+  if (unknown.length && good.length) out.push({ value: '', label: '── chưa kiểm hạn mức (có thể không free) ──', disabled: true });
+  return out.concat(unknown);
+}
+function aiModelsFor(pid){ return aiModelOptions(pid).filter(o => !o.disabled).map(o => o.value); }
+function aiFillSelect(sel, cus, pid, wanted){
+  const opts = aiModelOptions(pid), ids = opts.filter(o => !o.disabled).map(o => o.value);
+  sel.innerHTML = '';
+  opts.forEach(m => { const o = document.createElement('option'); o.value = m.value; o.textContent = m.label; if (m.disabled) o.disabled = true; sel.appendChild(o); });
+  const oc = document.createElement('option'); oc.value = AI_CUSTOM_MODEL; oc.textContent = 'Khác… (gõ mã model)'; sel.appendChild(oc);
+  const def = ids.includes(AI_PROVIDERS[pid].models[0]) ? AI_PROVIDERS[pid].models[0] : ids[0];
+  if (wanted && ids.includes(wanted)) { sel.value = wanted; if (cus) cus.value = ''; }
+  else if (wanted) { sel.value = AI_CUSTOM_MODEL; if (cus) cus.value = wanted; }
+  else { sel.value = def || AI_CUSTOM_MODEL; if (cus) cus.value = ''; }
 }
 // Loại các model không dùng để soạn chữ (đọc/nghe/vẽ/nhúng...). Nếu loại hết thì giữ nguyên danh sách.
 const AI_NON_TEXT_MODEL_RE = /tts|image|imagen|embed|aqa|live|audio|transcribe|robotics|veo|lyria|banana|genie|decision|whisper|moderation|dall-e|realtime|davinci|babbage|omni-moderation/i;
@@ -402,15 +449,9 @@ function aiMountProviderBar(){
   });
 }
 function aiFillModelSel(pid, wanted){
-  const list = aiModelsFor(pid);
   const mSel = document.getElementById('aiModelSel'), mCus = document.getElementById('aiModelCustom');
   if (!mSel) return;
-  mSel.innerHTML = '';
-  list.forEach(m => { const o = document.createElement('option'); o.value = m; o.textContent = m; mSel.appendChild(o); });
-  const oc = document.createElement('option'); oc.value = AI_CUSTOM_MODEL; oc.textContent = 'Khác… (gõ mã model)'; mSel.appendChild(oc);
-  if (wanted && list.includes(wanted)) { mSel.value = wanted; if (mCus) mCus.value = ''; }
-  else if (wanted) { mSel.value = AI_CUSTOM_MODEL; if (mCus) mCus.value = wanted; }
-  else { mSel.value = list[0]; if (mCus) mCus.value = ''; }
+  aiFillSelect(mSel, mCus, pid, wanted);
 }
 function aiRefreshProviderUI(){
   const prov = aiProv(), isG = prov === AI_PROVIDERS.gemini;

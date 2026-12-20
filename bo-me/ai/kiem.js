@@ -171,13 +171,8 @@ function aiP2ModelNow(){
   return el.value || prov.models[0];
 }
 function aiP2FillModels(pid, wanted){
-  const prov = AI_PROVIDERS[pid], list = aiModelsFor(pid), m = document.getElementById('aiP2Model'), cus = document.getElementById('aiP2Custom');
-  m.innerHTML = '';
-  list.forEach(x => { const o = document.createElement('option'); o.value = x; o.textContent = x; m.appendChild(o); });
-  const oc = document.createElement('option'); oc.value = AI_CUSTOM_MODEL; oc.textContent = 'Khác… (gõ mã model)'; m.appendChild(oc);
-  if (wanted && list.includes(wanted)){ m.value = wanted; cus.value = ''; }
-  else if (wanted){ m.value = AI_CUSTOM_MODEL; cus.value = wanted; }
-  else { m.value = list[0]; cus.value = ''; }
+  const prov = AI_PROVIDERS[pid], m = document.getElementById('aiP2Model'), cus = document.getElementById('aiP2Custom');
+  aiFillSelect(m, cus, pid, wanted);
   cus.style.display = (m.value === AI_CUSTOM_MODEL) ? '' : 'none';
   document.getElementById('aiP2Key').placeholder = prov.keyLabel + ' (dán mỗi lần, không lưu)';
 }
