@@ -788,6 +788,56 @@ async function aiCallWithRetry(apiKey, contents, onRetryNotice, prov = aiProv(),
   return lastResult;
 }
 
+// ---- Chuỗi model dự phòng (Gemini free): model trên hết lượt NGÀY thì tự xuống model dưới ----
+// Thứ tự theo kết quả chấm chất lượng 20/12/2026 (Helium > 3.8 Flash > 3.6 Flash). Đổi thứ tự = sửa bảng này.
+// Chỉ chuyển xuống DƯỚI model đang chọn (chọn 3.8 Flash thì chỉ còn 3.6 Flash dự phòng). Model không nằm trong bảng: không dự phòng.
+const AI_FALLBACK = { gemini: ['gemini-helium', 'gemini-3.8-flash', 'gemini-3.6-flash'] };
+const aiExhausted = {};   // { 'gemini|gemini-helium': 'YYYY-MM-DD theo giờ Pacific' } — chỉ nhớ trong tab đang mở
+function aiPtDay(){
+  try { return new Date().toLocaleDateString('en-CA', { timeZone: 'America/Los_Angeles' }); }
+  catch(e){ return new Date().toISOString().slice(0, 10); }
+}
+// 'day' = hết lượt ngày, 'minute' = hết lượt phút, 'unknown' = 429 không rõ loại, '' = không phải lỗi hạn mức
+function aiQuotaKind(res){
+  if (!res || res.ok || res.status !== 429) return '';
+  let raw = '';
+  try { raw = JSON.stringify((res.data && res.data.error) || {}); } catch(e){}
+  if (/PerDay/i.test(raw)) return 'day';
+  if (/PerMinute/i.test(raw)) return 'minute';
+  return 'unknown';
+}
+function aiChainFrom(pid, model){
+  const chain = AI_FALLBACK[pid], i = chain ? chain.indexOf(model) : -1;
+  if (i < 0) return [model];
+  const rest = chain.slice(i).filter(m => aiExhausted[pid + '|' + m] !== aiPtDay());
+  return rest.length ? rest : [model];
+}
+// Gọi model đang chọn; hết lượt NGÀY (hoặc 429 không rõ loại) thì thử model kế tiếp trong chuỗi. Hết lượt PHÚT thì KHÔNG chuyển.
+// Trả về kết quả của lần gọi cuối + model đã dùng (model) + danh sách lần chuyển (switches).
+async function aiCallWithFallback(apiKey, contents, prov, pid, model, schema){
+  const chain = aiChainFrom(pid, model), switches = [];
+  if (chain[0] !== model) switches.push({ from: model, to: chain[0], why: 'day' });   // đã biết hết lượt hôm nay, khỏi gọi
+  let res = null, used = chain[0];
+  for (let i = 0; i < chain.length; i++){
+    used = chain[i];
+    if (aiRun) aiRun.note = switches.length ? 'đang dùng ' + aiModelKey(used) : '';
+    res = await aiCallWithRetry(apiKey, contents, null, prov, used, schema);
+    const kind = aiQuotaKind(res);
+    if (kind === 'day') aiExhausted[pid + '|' + used] = aiPtDay();
+    const missing = i > 0 && !res.ok && res.status === 404;   // model dự phòng không có với key này -> bỏ qua
+    if (res.ok || i === chain.length - 1 || !(kind === 'day' || kind === 'unknown' || missing)) break;
+    switches.push({ from: used, to: chain[i + 1], why: kind === 'day' ? 'day' : missing ? 'missing' : 'unknown' });
+  }
+  res.model = used; res.switches = switches;
+  return res;
+}
+function aiSwitchNoteHtml(switches){
+  if (!switches || !switches.length) return '';
+  const why = { day: 'đã hết lượt hôm nay', missing: 'không dùng được với key này', unknown: 'báo hết hạn mức' };
+  return `<div style="font-size:12px;margin-bottom:8px;color:var(--muted);">⚠ ` + switches.map(s =>
+    escapeHtml(aiModelKey(s.from) + ' ' + why[s.why] + ' → đã chuyển sang ' + aiModelKey(s.to))).join('; ') + `. Cột "Model soạn" trong CSV ghi model đã dùng.</div>`;
+}
+
 // Thêm 1 lượt vào phiên đang mở, lưu lại, và tự mở phiên mới nếu vừa chạm ngưỡng AI_MAX_TURNS_PER_SESSION
 function aiPushTurn(turn){
   const session = aiGetCurrentSession();
@@ -868,7 +918,7 @@ async function aiSend(){
       thinkingEl.innerHTML = `<i>${prov.short} đang quá tải — thử lại lần ${aiRun.attempt + 1}/${aiRun.total} sau ${left} giây... (đã chờ ${total} giây)</i>`;
     } else {
       const sec = Math.round((Date.now() - aiRun.callStart) / 1000), lim = Math.round(aiRun.limitMs / 1000);
-      thinkingEl.innerHTML = `<i>Đang chờ ${prov.short} phản hồi... ${sec} giây${lim ? ' (tối đa ' + lim + ')' : ''}${aiRun.attempt > 1 ? ' · lần thử ' + aiRun.attempt + '/' + aiRun.total : ''}</i>`
+      thinkingEl.innerHTML = `<i>Đang chờ ${prov.short} phản hồi... ${sec} giây${lim ? ' (tối đa ' + lim + ')' : ''}${aiRun.attempt > 1 ? ' · lần thử ' + aiRun.attempt + '/' + aiRun.total : ''}${aiRun.note ? ' · ' + aiRun.note : ''}</i>`
         + (sec >= 60 ? `<div style="font-size:11.5px;color:var(--muted);margin-top:4px;">Chờ lâu bất thường — ${prov.company} có thể đang nghẽn. Bấm "Dừng" để huỷ rồi thử lại sau, hoặc đổi model.</div>` : '');
     }
   };
@@ -896,13 +946,18 @@ async function aiSend(){
 
   try {
     const levelAtSend = aiThinkingChoice();   // mức đang chọn lúc bấm Gửi (đổi ô chọn trong lúc chờ không làm sai dòng đo)
-    const { ok, status, data, ms } = await aiCallWithRetry(apiKey, contents, null, prov, modelAtSend);
+    const callRes = await aiCallWithFallback(apiKey, contents, prov, pidAtSend, modelAtSend);
+    const { ok, status, data, ms } = callRes;
+    const modelUsed = callRes.model || modelAtSend;   // model thật sự trả lời (có thể khác model đã chọn nếu chuỗi dự phòng đã chuyển)
+    const swHtml = aiSwitchNoteHtml(callRes.switches);
     clearInterval(tickTimer);
 
     if (!ok){
       const msg = (data && data.error && data.error.message) || `Lỗi HTTP ${status}`;
       thinkingEl.className = 'ai-msg error';
-      thinkingEl.innerHTML = aiFormatErrorHtml(msg);
+      thinkingEl.innerHTML = swHtml + (aiQuotaKind(callRes) === 'day'
+        ? `<b>${escapeHtml(aiModelKey(modelUsed))} đã hết lượt hôm nay${callRes.switches.length ? ', các model dự phòng cũng vậy' : ''}.</b> Hạn mức miễn phí đặt lại lúc nửa đêm giờ Pacific (khoảng 14–15 giờ, giờ Việt Nam). Chọn model khác trong danh sách, hoặc quay lại sau mốc đó.<div style="font-size:11px;color:var(--muted);margin-top:6px;">(Nguyên văn: ${escapeHtml(msg)})</div>`
+        : aiFormatErrorHtml(msg));
       aiPushTurn({ role: 'model', rawText: '', errorHtml: thinkingEl.innerHTML });
       return;
     }
@@ -912,11 +967,11 @@ async function aiSend(){
     const usage = data.usageMetadata || {};
     // Ghép mọi đoạn chữ của câu trả lời, bỏ phần "suy nghĩ" (thought) nếu có.
     const rawText = (cand0?.content?.parts || []).filter(p => p && p.text && !p.thought).map(p => p.text).join('');
-    const metaHtml = aiMetaHtml(finish, usage, levelAtSend, ms, modelAtSend, pidAtSend);
-    console.info('[' + prov.short + ']', modelAtSend, 'thinking=' + (levelAtSend || 'mặc định'), Math.round(ms) + 'ms', 'finishReason=' + finish, usage);
+    const metaHtml = aiMetaHtml(finish, usage, levelAtSend, ms, modelUsed, pidAtSend);
+    console.info('[' + prov.short + ']', modelUsed, 'thinking=' + (levelAtSend || 'mặc định'), Math.round(ms) + 'ms', 'finishReason=' + finish, usage);
     if (!rawText){
       thinkingEl.className = 'ai-msg error';
-      thinkingEl.innerHTML = `<b>Không nhận được nội dung trả lời.</b>${aiFinishHint(finish)} Có thể bị chặn bởi bộ lọc an toàn hoặc hết quota. Xem console (F12) để biết chi tiết.`;
+      thinkingEl.innerHTML = swHtml + `<b>Không nhận được nội dung trả lời.</b>${aiFinishHint(finish)} Có thể bị chặn bởi bộ lọc an toàn hoặc hết quota. Xem console (F12) để biết chi tiết.`;
       aiPushTurn({ role: 'model', rawText: '', errorHtml: thinkingEl.innerHTML });
       console.log(prov.short + ' raw response:', data);
       return;
@@ -927,7 +982,7 @@ async function aiSend(){
       parsed = JSON.parse(rawText);
     } catch(e){
       thinkingEl.className = 'ai-msg error';
-      thinkingEl.innerHTML = `<b>${prov.short} trả về JSON không hợp lệ.</b>${aiFinishHint(finish)} Thử gửi lại yêu cầu, hoặc diễn đạt lại rõ ràng hơn.`;
+      thinkingEl.innerHTML = swHtml + `<b>${prov.short} trả về JSON không hợp lệ.</b>${aiFinishHint(finish)} Thử gửi lại yêu cầu, hoặc diễn đạt lại rõ ràng hơn.`;
       aiPushTurn({ role: 'model', rawText: '', errorHtml: thinkingEl.innerHTML });
       console.log('Raw text không parse được:', rawText);
       return;
@@ -939,12 +994,13 @@ async function aiSend(){
     aiLastQuizRows = Array.isArray(parsed.cauHoi) ? parsed.cauHoi : [];
 
     thinkingEl.innerHTML = `
+      ${swHtml}
       ${parsed.ghiChu ? `<div style="margin-bottom:8px;">${escapeHtml(parsed.ghiChu)}</div>` : ''}
       <div style="font-size:12px;color:var(--muted);margin-bottom:4px;">${aiLastQuizRows.length} câu — tự đối chiếu tỷ lệ nguồn/Level/năng lực trước khi dùng.</div>
       ${aiRenderQuizTable(aiLastQuizRows)}
       ${metaHtml}
     `;
-    aiPushTurn({ role: 'model', rawText, ghiChu: parsed.ghiChu || '', rows: aiLastQuizRows, model: modelAtSend, pid: pidAtSend, at: Date.now() });
+    aiPushTurn({ role: 'model', rawText, ghiChu: parsed.ghiChu || '', rows: aiLastQuizRows, model: modelUsed, pid: pidAtSend, at: Date.now() });
 
   } catch(err){
     thinkingEl.className = 'ai-msg error';
