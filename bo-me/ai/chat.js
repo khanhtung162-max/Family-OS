@@ -279,6 +279,102 @@ function aiModelNow(){
 function aiStoreGet(k){ try { return localStorage.getItem(k); } catch(e){ return null; } }
 function aiStoreSet(k, v){ try { localStorage.setItem(k, v); } catch(e){} }
 
+// ---------- Tải danh sách model theo key (không tốn lượt soạn: chỉ liệt kê, không sinh nội dung) ----------
+// Danh sách chỉ nằm trong bộ nhớ trang (không lưu, không kèm key). Chưa tải được thì dùng danh sách có sẵn trong AI_PROVIDERS.
+const aiModelListCache = {};
+function aiModelsFor(pid){
+  const l = aiModelListCache[pid];
+  return (l && l.length) ? l : AI_PROVIDERS[pid].models;
+}
+// Loại các model không dùng để soạn chữ (đọc/nghe/vẽ/nhúng...). Nếu loại hết thì giữ nguyên danh sách.
+const AI_NON_TEXT_MODEL_RE = /tts|image|imagen|embed|aqa|live|audio|transcribe|robotics|veo|lyria|banana|genie|decision|whisper|moderation|dall-e|realtime|davinci|babbage|omni-moderation/i;
+function aiPickTextModels(ids){
+  const uniq = [...new Set(ids.filter(x => typeof x === 'string' && x))];
+  const kept = uniq.filter(x => !AI_NON_TEXT_MODEL_RE.test(x));
+  return (kept.length ? kept : uniq).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));   // bản mới (số lớn) lên đầu
+}
+async function aiFetchJson(url, headers){
+  const ctl = new AbortController(), t = setTimeout(() => ctl.abort(), 15000);
+  let res;
+  try { res = await fetch(url, { headers: headers || {}, signal: ctl.signal }); }
+  catch(e){ clearTimeout(t); const err = new Error('network'); err.kind = 'network'; throw err; }
+  clearTimeout(t);
+  if (!res.ok){ const err = new Error('http'); err.kind = 'http'; err.status = res.status; throw err; }
+  try { return await res.json(); } catch(e){ const err = new Error('json'); err.kind = 'json'; throw err; }
+}
+const AI_MODEL_LISTERS = {
+  async gemini(key){
+    let ids = [], tok = '';
+    for (let i = 0; i < 6; i++){
+      const d = await aiFetchJson('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000' + (tok ? '&pageToken=' + encodeURIComponent(tok) : '') + '&key=' + encodeURIComponent(key));
+      (d.models || []).forEach(m => {
+        const methods = m.supportedGenerationMethods;
+        if (!Array.isArray(methods) || methods.includes('generateContent')) ids.push(String(m.name || '').replace(/^models\//, ''));
+      });
+      tok = d.nextPageToken || ''; if (!tok) break;
+    }
+    return ids;
+  },
+  async anthropic(key){
+    const d = await aiFetchJson('https://api.anthropic.com/v1/models?limit=1000', { 'x-api-key': key, 'anthropic-version': '2023-06-01', 'anthropic-dangerous-direct-browser-access': 'true' });
+    return (d.data || []).map(m => m.id);
+  }
+};
+// Các hãng theo chuẩn OpenAI: GET <gốc>/models, đầu Authorization: Bearer
+[['openai', 'https://api.openai.com/v1/models'], ['deepseek', 'https://api.deepseek.com/models'], ['xai', 'https://api.x.ai/v1/models'],
+ ['qwen', 'https://dashscope-intl.aliyuncs.com/compatible-mode/v1/models'], ['kimi', 'https://api.moonshot.ai/v1/models'],
+ ['openrouter', 'https://openrouter.ai/api/v1/models']].forEach(([pid, url]) => {
+  AI_MODEL_LISTERS[pid] = async key => {
+    const d = await aiFetchJson(url, { 'Authorization': 'Bearer ' + key });
+    return (d.data || []).map(m => m.id);
+  };
+});
+async function aiListModels(pid, key){
+  const lister = AI_MODEL_LISTERS[pid];
+  if (!lister) throw Object.assign(new Error('unsupported'), { kind: 'unsupported' });
+  const ids = aiPickTextModels(await lister(key));
+  if (!ids.length) throw Object.assign(new Error('empty'), { kind: 'empty' });
+  return ids;
+}
+function aiListErrorText(e){
+  if (e && e.kind === 'http'){
+    if ([400, 401, 403].includes(e.status)) return 'Key không đúng hoặc không có quyền xem danh sách model (HTTP ' + e.status + '). Kiểm tra lại key.';
+    if (e.status === 429) return 'Hãng báo quá nhiều yêu cầu (HTTP 429), chờ một lúc rồi bấm ra khỏi ô key để thử lại.';
+    return 'Hãng trả lỗi HTTP ' + e.status + ' khi lấy danh sách model.';
+  }
+  if (e && e.kind === 'empty') return 'Hãng trả danh sách rỗng — gõ mã model ở ô "Khác…".';
+  return 'Không tải được danh sách model (mạng, hoặc hãng chặn gọi từ trình duyệt). Dùng danh sách có sẵn hoặc gõ mã ở ô "Khác…".';
+}
+// Gắn việc tải danh sách vào 1 ô key. slot: { keyId, provId(), refill(pid), note(text, isErr) }
+const aiModelLoadState = {};
+function aiBindModelLoader(name, slot){
+  const keyEl = document.getElementById(slot.keyId);
+  if (!keyEl || keyEl.dataset.modelLoader) return;
+  keyEl.dataset.modelLoader = '1';
+  let timer = null, seq = 0;
+  const run = async () => {
+    const key = keyEl.value.trim(), pid = slot.provId();
+    if (key.length < 20) return;   // chưa dán đủ key
+    const sig = pid + ':' + key.length + ':' + key.slice(-6);
+    if (aiModelLoadState[name] === sig) return;   // đã tải đúng key này rồi
+    const my = ++seq;
+    slot.note('Đang tải danh sách model…', false);
+    try {
+      const ids = await aiListModels(pid, key);
+      if (my !== seq || slot.provId() !== pid) return;   // người dùng đã đổi hãng / dán key khác trong lúc chờ
+      aiModelListCache[pid] = ids; aiModelLoadState[name] = sig;
+      slot.refill(pid);
+      slot.note('Đã tải ' + ids.length + ' model từ ' + AI_PROVIDERS[pid].short + '. Chưa biết model nào miễn phí — xem trang hạn mức của hãng.', false);
+    } catch(e){
+      if (my !== seq) return;
+      aiModelLoadState[name] = '';
+      slot.note(aiListErrorText(e), true);
+    }
+  };
+  keyEl.addEventListener('input', () => { clearTimeout(timer); timer = setTimeout(run, 700); });
+  keyEl.addEventListener('change', () => { clearTimeout(timer); run(); });
+}
+
 function aiMountProviderBar(){
   if (document.getElementById('aiProviderSel')) return;
   const keybar = document.querySelector('#panel-assistant .ai-keybar');
@@ -296,19 +392,25 @@ function aiMountProviderBar(){
   pSel.addEventListener('change', aiOnProviderChange);
   mSel.addEventListener('change', aiOnModelChange);
   mCus.addEventListener('input', aiOnModelChange);
-  bar.appendChild(pSel); bar.appendChild(mSel); bar.appendChild(mCus);
+  const mNote = document.createElement('span'); mNote.id = 'aiModelNote'; mNote.style.cssText = 'flex-basis:100%;font-size:12px;color:var(--muted,#7a7468);display:none;';
+  bar.appendChild(pSel); bar.appendChild(mSel); bar.appendChild(mCus); bar.appendChild(mNote);
   keybar.insertBefore(bar, keybar.firstChild);
+  aiBindModelLoader('main', {
+    keyId: 'aiApiKey', provId: aiProviderId,
+    refill: pid => { const keep = aiModelNow(); aiFillModelSel(pid, keep); aiRefreshProviderUI(); },
+    note: (t, isErr) => { mNote.textContent = t; mNote.style.display = t ? '' : 'none'; mNote.style.color = isErr ? 'var(--danger,#b3261e)' : ''; }
+  });
 }
 function aiFillModelSel(pid, wanted){
-  const prov = AI_PROVIDERS[pid];
+  const list = aiModelsFor(pid);
   const mSel = document.getElementById('aiModelSel'), mCus = document.getElementById('aiModelCustom');
   if (!mSel) return;
   mSel.innerHTML = '';
-  prov.models.forEach(m => { const o = document.createElement('option'); o.value = m; o.textContent = m; mSel.appendChild(o); });
+  list.forEach(m => { const o = document.createElement('option'); o.value = m; o.textContent = m; mSel.appendChild(o); });
   const oc = document.createElement('option'); oc.value = AI_CUSTOM_MODEL; oc.textContent = 'Khác… (gõ mã model)'; mSel.appendChild(oc);
-  if (wanted && prov.models.includes(wanted)) { mSel.value = wanted; if (mCus) mCus.value = ''; }
+  if (wanted && list.includes(wanted)) { mSel.value = wanted; if (mCus) mCus.value = ''; }
   else if (wanted) { mSel.value = AI_CUSTOM_MODEL; if (mCus) mCus.value = wanted; }
-  else { mSel.value = prov.models[0]; if (mCus) mCus.value = ''; }
+  else { mSel.value = list[0]; if (mCus) mCus.value = ''; }
 }
 function aiRefreshProviderUI(){
   const prov = aiProv(), isG = prov === AI_PROVIDERS.gemini;
@@ -345,6 +447,8 @@ function aiOnProviderChange(){
   const pSel = document.getElementById('aiProviderSel');
   const key = document.getElementById('aiApiKey');
   if (key) key.value = '';   // xoá key: tránh gửi nhầm key của hãng này sang hãng khác
+  aiModelLoadState.main = '';
+  const mn = document.getElementById('aiModelNote'); if (mn){ mn.textContent = ''; mn.style.display = 'none'; }
   aiStoreSet(AI_PROVIDER_STORAGE_KEY, pSel.value);
   aiFillModelSel(pSel.value, aiStoreGet(AI_MODEL_STORAGE_PREFIX + pSel.value));
   aiRefreshProviderUI();

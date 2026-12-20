@@ -171,13 +171,13 @@ function aiP2ModelNow(){
   return el.value || prov.models[0];
 }
 function aiP2FillModels(pid, wanted){
-  const prov = AI_PROVIDERS[pid], m = document.getElementById('aiP2Model'), cus = document.getElementById('aiP2Custom');
+  const prov = AI_PROVIDERS[pid], list = aiModelsFor(pid), m = document.getElementById('aiP2Model'), cus = document.getElementById('aiP2Custom');
   m.innerHTML = '';
-  prov.models.forEach(x => { const o = document.createElement('option'); o.value = x; o.textContent = x; m.appendChild(o); });
+  list.forEach(x => { const o = document.createElement('option'); o.value = x; o.textContent = x; m.appendChild(o); });
   const oc = document.createElement('option'); oc.value = AI_CUSTOM_MODEL; oc.textContent = 'Khác… (gõ mã model)'; m.appendChild(oc);
-  if (wanted && prov.models.includes(wanted)){ m.value = wanted; cus.value = ''; }
+  if (wanted && list.includes(wanted)){ m.value = wanted; cus.value = ''; }
   else if (wanted){ m.value = AI_CUSTOM_MODEL; cus.value = wanted; }
-  else { m.value = prov.models[0]; cus.value = ''; }
+  else { m.value = list[0]; cus.value = ''; }
   cus.style.display = (m.value === AI_CUSTOM_MODEL) ? '' : 'none';
   document.getElementById('aiP2Key').placeholder = prov.keyLabel + ' (dán mỗi lần, không lưu)';
 }
@@ -187,7 +187,13 @@ function aiP2Init(){
   Object.entries(AI_PROVIDERS).forEach(([id, p]) => { const o = document.createElement('option'); o.value = id; o.textContent = p.label + (p.tested ? '' : ' (chưa thử thật)'); ps.appendChild(o); });
   const saved = aiStoreGet(AI_P2_PROV_KEY); if (saved && AI_PROVIDERS[saved]) ps.value = saved;
   aiP2FillModels(ps.value, aiStoreGet(AI_P2_MODEL_PREFIX + ps.value));
+  aiBindModelLoader('p2', {
+    keyId: 'aiP2Key', provId: aiP2ProvId,
+    refill: pid => { const keep = aiP2ModelNow(); aiP2FillModels(pid, keep); },
+    note: (t, isErr) => { const st = document.getElementById('aiCheckPanel'); if (st){ st.textContent = t; st.title = t; st.style.color = isErr ? 'var(--danger,#b3261e)' : ''; } }
+  });
   ps.addEventListener('change', () => {
+    aiModelLoadState.p2 = '';
     document.getElementById('aiP2Key').value = '';   // xoá key: tránh gửi nhầm key hãng này sang hãng khác
     aiStoreSet(AI_P2_PROV_KEY, ps.value);
     aiP2FillModels(ps.value, aiStoreGet(AI_P2_MODEL_PREFIX + ps.value));
@@ -219,7 +225,7 @@ if (document.readyState === 'loading') document.addEventListener('DOMContentLoad
 // Kết quả chi tiết hiện thành 1 tin trong khung chat (không chiếm chỗ ở khung chính); hàng Duyệt lần 2 chỉ có 1 dòng trạng thái.
 function aiP2Out(title, body){
   const st = document.getElementById('aiCheckPanel');
-  if (st) st.textContent = String(title).replace(/<[^>]+>/g, '').slice(0, 140);
+  if (st){ st.textContent = String(title).replace(/<[^>]+>/g, '').slice(0, 140); st.style.color = ''; st.title = ''; }
   return aiAppendMsg('model', aiCheckPanelHtml(title, body));
 }
 function aiCheckPanelHtml(title, body){
