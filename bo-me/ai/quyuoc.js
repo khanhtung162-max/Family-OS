@@ -227,43 +227,51 @@ function aiExportCSV(){
   dupMsgs.forEach(m => warn.push(m));
   if (warn.length && !confirm(`Có ${warn.length} điểm cần xem lại (app chỉ báo, không tự sửa):\n\n- ` + warn.slice(0, 15).join('\n- ') + (warn.length > 15 ? `\n... và ${warn.length - 15} điểm nữa` : '') + '\n\nVẫn tải CSV?')) return;
 
-  const csvEscape = v => `"${String(v ?? '').replace(/"/g,'""')}"`;
-  const tag = v => (v == null || v === '' ? '' : v);
-  // Cờ kiểm cơ học theo từng câu (STT = thứ tự trong file này) + kết quả Kiểm 2 đã lưu của phiên
-  const mech = new Map();
-  if (typeof aiMechanicalCheck === 'function'){
-    try { aiMechanicalCheck(chosen).flags.forEach(f => mech.set(f.n, (mech.get(f.n) ? mech.get(f.n) + ' | ' : '') + f.text)); } catch(e){}
-  }
-  const checks = (typeof aiSessionChecks === 'function') ? aiSessionChecks() : {};
-  const fmtAt = ms => { if (!ms) return ''; const d = new Date(ms), z = n => String(n).padStart(2, '0'); return `${z(d.getDate())}/${z(d.getMonth() + 1)}/${d.getFullYear()} ${z(d.getHours())}:${z(d.getMinutes())}`; };
-  const lines = [AI_CSV_HEADERS.concat(AI_CSV_EXTRA_HEADERS).map(csvEscape).join(',')];
-  chosen.forEach((it, i) => {
-    const r = it.r;
-    const c = (typeof aiQHash === 'function') ? (checks[aiQHash(r)] || checks[aiQHashLegacy(r)]) : null;
-    const prov = AI_PROVIDERS[it.pid];
-    lines.push([i + 1, r.bai, r.skill, r.level, r.cauHoi, '', r.A, r.B, r.C, r.D, r.dapAnDung, r.giaiThich, r.nguon,
-      tag(r.tuDuyLapLuan), tag(r.moHinhHoa), tag(r.phanBien), tag(r.giaoTiep), tag(r.giaiQuyetVanDe),
-      it.model, prov ? prov.short : it.pid, it.turn || '', fmtAt(it.at), mech.get(i + 1) || '',
-      c ? c.pick || '' : '', c ? (c.hard || []).join(' | ') : '', c ? (c.soft || []).join(' | ') : '', c ? c.model || '' : ''].map(csvEscape).join(','));
-  });
+  try {
+    const csvEscape = v => `"${String(v ?? '').replace(/"/g,'""')}"`;
+    const tag = v => (v == null || v === '' ? '' : v);
+    // Cờ kiểm cơ học theo từng câu (STT = thứ tự trong file này) + kết quả Kiểm 2 đã lưu của phiên
+    const mech = new Map();
+    if (typeof aiMechanicalCheck === 'function'){
+      try { aiMechanicalCheck(chosen).flags.forEach(f => mech.set(f.n, (mech.get(f.n) ? mech.get(f.n) + ' | ' : '') + f.text)); } catch(e){}
+    }
+    const checks = (typeof aiSessionChecks === 'function') ? aiSessionChecks() : {};
+    const fmtAt = ms => { if (!ms) return ''; const d = new Date(ms), z = n => String(n).padStart(2, '0'); return `${z(d.getDate())}/${z(d.getMonth() + 1)}/${d.getFullYear()} ${z(d.getHours())}:${z(d.getMinutes())}`; };
+    const lines = [AI_CSV_HEADERS.concat(AI_CSV_EXTRA_HEADERS).map(csvEscape).join(',')];
+    chosen.forEach((it, i) => {
+      const r = it.r;
+      const c = (typeof aiQHash === 'function') ? (checks[aiQHash(r)] || (typeof aiQHashLegacy === 'function' ? checks[aiQHashLegacy(r)] : null)) : null;   // chịu được kiem.js bản cũ
+      const prov = AI_PROVIDERS[it.pid];
+      lines.push([i + 1, r.bai, r.skill, r.level, r.cauHoi, '', r.A, r.B, r.C, r.D, r.dapAnDung, r.giaiThich, r.nguon,
+        tag(r.tuDuyLapLuan), tag(r.moHinhHoa), tag(r.phanBien), tag(r.giaoTiep), tag(r.giaiQuyetVanDe),
+        it.model, prov ? prov.short : it.pid, it.turn || '', fmtAt(it.at), mech.get(i + 1) || '',
+        c ? c.pick || '' : '', c ? (c.hard || []).join(' | ') : '', c ? (c.soft || []).join(' | ') : '', c ? c.model || '' : ''].map(csvEscape).join(','));
+    });
 
-  const csvContent = '﻿' + lines.join('\r\n'); // BOM để Excel đọc đúng dấu tiếng Việt
-  const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
-  const url = URL.createObjectURL(blob);
-  const codes = [...new Set(chosen.map(it => (it.r.bai || '').trim() || 'thieu_ma_bai'))];
-  const models = [...new Set(chosen.map(it => it.model).filter(Boolean))];
-  const parts = ['quiz', codes.length === 1 ? aiSlug(codes[0]) : aiSlug(codes[0]) + '_va_' + (codes.length - 1) + '_bai',
-    new Date().toISOString().slice(0,10), models.length ? aiSlug(models.join('+')) : '', aiRules ? 'QU_' + aiSlug(aiRules.name) : 'chua_co_quy_uoc'].filter(Boolean);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = parts.join('__') + '.csv';
-  document.body.appendChild(a);
-  a.click();
-  document.body.removeChild(a);
-  URL.revokeObjectURL(url);
-  const st = document.getElementById('aiCheckPanel');   // báo kết quả ở dòng trạng thái nhỏ dưới hàng Duyệt lần 2
-  if (st){
-    st.textContent = `Đã tải CSV: ${chosen.length} câu, ${codes.length} mã bài` + (dupMsgs.length ? ` · ${dupMsgs.length} câu trùng chữ y hệt chưa gộp` : '');
-    st.title = st.textContent; st.style.color = '';
+    const csvContent = '﻿' + lines.join('\r\n'); // BOM để Excel đọc đúng dấu tiếng Việt
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const codes = [...new Set(chosen.map(it => (it.r.bai || '').trim() || 'thieu_ma_bai'))];
+    const models = [...new Set(chosen.map(it => it.model).filter(Boolean))];
+    const parts = ['quiz', codes.length === 1 ? aiSlug(codes[0]) : aiSlug(codes[0]) + '_va_' + (codes.length - 1) + '_bai',
+      new Date().toISOString().slice(0,10), models.length ? aiSlug(models.join('+')) : '', aiRules ? 'QU_' + aiSlug(aiRules.name) : 'chua_co_quy_uoc'].filter(Boolean);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = parts.join('__') + '.csv';
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+    const st = document.getElementById('aiCheckPanel');   // báo kết quả ở dòng trạng thái nhỏ dưới hàng Duyệt lần 2
+    if (st){
+      st.textContent = `Đã tải CSV: ${chosen.length} câu, ${codes.length} mã bài` + (dupMsgs.length ? ` · ${dupMsgs.length} câu trùng chữ y hệt chưa gộp` : '');
+      st.title = st.textContent; st.style.color = '';
+    }
+  } catch(e){
+    const msg = 'Không xuất được CSV: ' + (e && e.message ? e.message : e);
+    const st0 = document.getElementById('aiCheckPanel');
+    if (st0){ st0.textContent = msg; st0.title = msg; st0.style.color = 'var(--danger,#b3261e)'; }
+    alert(msg + '\n\nChụp màn hình thông báo này gửi Claude (thường do các file trong bo-me/ai chưa cùng một bản).');
+    return;
   }
 }
