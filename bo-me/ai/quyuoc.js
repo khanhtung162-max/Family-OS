@@ -79,6 +79,9 @@ function aiCtxRender(){
   const lessons = inSubject;   // cả môn: chương đã nằm trong mã bài nên không cần ô chọn chương
   const nameOf = c => (LESSONS.find(l => l["Lesson code"] === c) || {})["Lesson name"] || '';
   const info = aiCtx.codes.length ? aiBuildLessonContext() : null;
+  // Vẽ lại cả thanh sẽ làm danh sách cuộn về đầu: nhớ vị trí cuộn rồi trả lại sau khi vẽ
+  const oldList = document.getElementById('aiCtxList');
+  const keepList = oldList ? oldList.scrollTop : 0, keepBar = bar.scrollTop;
 
   bar.innerHTML = `<div class="row">🎯 Bài đang soạn:
       <select onchange="aiCtxSetSubject(this.value)">
@@ -88,7 +91,7 @@ function aiCtxRender(){
       ${aiCtx.codes.length ? `<button class="btn small" onclick="aiCtxClear()">Bỏ hết</button>` : ''}
     </div>
     ${aiCtx.subject ? `<div class="row" style="align-items:flex-start;">
-      <div style="display:flex;flex-direction:column;gap:2px;max-height:200px;overflow-y:auto;border:1px solid var(--line);border-radius:6px;padding:6px 8px;background:var(--paper-raised);">
+      <div id="aiCtxList" style="display:flex;flex-direction:column;gap:2px;max-height:200px;overflow-y:auto;border:1px solid var(--line);border-radius:6px;padding:6px 8px;background:var(--paper-raised);">
         ${lessons.map(l => { const c = l["Lesson code"]; return `<label style="white-space:nowrap;"><input type="checkbox" ${aiCtx.codes.includes(c)?'checked':''} onchange="aiCtxToggle(this.dataset.c, this.checked)" data-c="${escapeHtml(c)}"> ${escapeHtml(c + ' — ' + (l["Lesson name"]||''))}</label>`; }).join('')}
       </div>
       ${aiCtx.codes.length ? `<div style="display:flex;flex-direction:column;gap:3px;">
@@ -103,6 +106,9 @@ function aiCtxRender(){
     <div class="who" style="font-size:11px;">${info
       ? `Gửi kèm mọi tin nhắn: ${aiCtx.codes.length} mã bài từ Lessons + ${info.lessonSkillCount} dòng Skill của các bài + master list ${info.masterCount} Skill môn ${escapeHtml(aiCtx.subject)}. Một lô tối đa ${AI_CTX_MAX_QUESTIONS} câu — số câu tính theo quy ước (mỗi skill ≥ 5 câu, cả bài ≥ 10 câu), chọn ít mã bài lại nếu vượt.`
       : 'Chọn môn → tích các mã bài cần soạn cùng một lượt; Gemini tự nhận mã bài, YCCĐ và danh sách Skill từ Sheet, không cần gõ tay.'}</div>`;
+  const nl = document.getElementById('aiCtxList');
+  if (nl) nl.scrollTop = keepList;
+  bar.scrollTop = keepBar;
 }
 
 // Chuyển 1 dòng dữ liệu thành "Cột: giá trị" (bỏ ô trống) — không phụ thuộc tên cột YCCĐ cụ thể
