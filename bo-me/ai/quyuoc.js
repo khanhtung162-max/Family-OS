@@ -154,24 +154,27 @@ function aiBuildContext(){
 
 // ---------- Xuất CSV: đúng 18 cột của tab QUIZ (theo quy ước mục 4) ----------
 const AI_CSV_HEADERS = ['STT','Mã bài','Skill','Level','Câu hỏi','Link ảnh','Đáp án A','Đáp án B','Đáp án C','Đáp án D','Đáp án đúng','Giải thích','Nguồn','TuDuyLapLuan','MoHinhHoa','PhanBien','GiaoTiep','GiaiQuyetVanDe'];
+// Cột thêm SAU 18 cột chuẩn: thông tin app đang giữ cho từng câu (để tra ngược model, lượt soạn, kết quả kiểm).
+const AI_CSV_EXTRA_HEADERS = ['Model soạn','Nhà cung cấp','Lượt (tin số trong phiên)','Thời điểm soạn','Cờ kiểm cơ học','Kiểm 2: đáp án AI chọn','Kiểm 2: cờ cứng','Kiểm 2: cờ mềm','Kiểm 2: model duyệt'];
 
 function aiNormQ(s){ return String(s || '').toLowerCase().replace(/\s+/g, ' ').trim(); }
 
-// Gom câu của CẢ PHIÊN đang mở. Cùng nội dung câu hỏi thì lấy bản mới nhất (lượt sửa lại thay lượt cũ).
+// Gom câu của CẢ PHIÊN đang mở, GIỮ NGUYÊN mọi câu (không tự gộp, không tự bỏ). Câu trùng chữ y hệt chỉ được đếm trong `dup`
+// và liệt kê ở `dupPairs` ([số thứ tự câu sau, số thứ tự câu đầu], đếm từ 1) để NGƯỜI quyết định giữ bản nào.
 function aiCollectSessionRows(){
   const session = aiGetCurrentSession();
   const turns = session ? session.turns : [];
-  const map = new Map(); let dup = 0;
-  turns.forEach(t => {
+  const items = []; const first = new Map(); const dupPairs = [];
+  turns.forEach((t, ti) => {
     if (t.role !== 'model' || !Array.isArray(t.rows)) return;
     t.rows.forEach(r => {
       const k = aiNormQ(r.cauHoi);
       if (!k) return;
-      if (map.has(k)) dup++;
-      map.set(k, { r, model: t.model || '', pid: t.pid || '' });
+      items.push({ r, model: t.model || '', pid: t.pid || '', turn: ti + 1, at: t.at || 0 });
+      if (first.has(k)) dupPairs.push([items.length, first.get(k)]); else first.set(k, items.length);
     });
   });
-  return { items: [...map.values()], dup };
+  return { items, dup: dupPairs.length, dupPairs };
 }
 
 // Các câu đang được tick ở hộp xuất (chưa mở hộp = tất cả), đã sắp theo thứ tự mã bài ở thanh 🎯 — thứ tự này cũng là STT trong CSV.
@@ -187,20 +190,12 @@ function aiChosenItems(cls){
     .sort((a, b) => rank(codeOf(a.it)) - rank(codeOf(b.it)) || a.idx - b.idx).map(x => x.it);
 }
 
-// Hộp chọn: tick Mã bài nào thì xuất mã đó
+// Bấm "Xuất CSV 18 cột…" = xuất TOÀN BỘ câu của phiên (không chọn từng mã bài: bỏ mã nào là thiếu quiz).
 function aiExportOpen(){
-  const { items, dup } = aiCollectSessionRows();
   const panel = document.getElementById('aiExportPanel');
-  if (!items.length){ alert('Chưa có câu hỏi nào trong phiên này để xuất — gửi yêu cầu cho AI trước.'); return; }
-  const byCode = new Map();
-  items.forEach(it => { const c = (it.r.bai || '').trim() || '(thiếu mã bài)'; byCode.set(c, (byCode.get(c) || 0) + 1); });
-  const order = aiCtx.codes.filter(c => byCode.has(c)).concat([...byCode.keys()].filter(c => !aiCtx.codes.includes(c)));
-  panel.style.display = 'block';
-  panel.innerHTML = `<div class="who"><b>Xuất CSV 18 cột</b> — cả phiên này (${items.length} câu${dup ? `, đã gộp ${dup} câu trùng nội dung, lấy bản mới nhất` : ''}). Tick Mã bài cần xuất:</div>
-    <div class="row">${order.map(c => `<label style="white-space:nowrap;"><input type="checkbox" class="aiExpCode" value="${escapeHtml(c)}" checked> ${escapeHtml(c)} <span class="who">(${byCode.get(c)} câu)</span></label>`).join(' ')}</div>
-    <div class="who">Quy ước: <b>${escapeHtml(aiRules ? aiRules.name : 'chưa đính kèm file quy ước')}</b> — ghi vào tên file CSV (CSV phải giữ đúng 18 cột nên không thêm cột).</div>
-    <div class="row">
-      <button class="btn small" onclick="aiExportCSV()">⬇ Tải CSV</button><button class="btn small" onclick="document.getElementById('aiExportPanel').style.display='none'">Đóng</button></div>`;
+  if (panel){ panel.style.display = 'none'; panel.innerHTML = ''; }   // hộp xuất cũ không còn dùng (từng làm chật khung)
+  if (!aiCollectSessionRows().items.length){ alert('Chưa có câu hỏi nào trong phiên này để xuất — gửi yêu cầu cho AI trước.'); return; }
+  aiExportCSV();
 }
 
 function aiSlug(s){
@@ -210,8 +205,6 @@ function aiSlug(s){
 
 // Xuất CSV UTF-8 kèm BOM — tránh lỗi hiển thị sai dấu tiếng Việt khi mở bằng Excel
 function aiExportCSV(){
-  const picked = new Set([...document.querySelectorAll('.aiExpCode:checked')].map(el => el.value));
-  if (!picked.size){ alert('Chưa tick Mã bài nào.'); return; }
   // Thứ tự: theo thứ tự mã bài đang chọn ở thanh 🎯, mã khác theo thứ tự xuất hiện
   const chosen = aiChosenItems();
   if (!chosen.length){ alert('Không có câu nào để xuất.'); return; }
@@ -228,15 +221,30 @@ function aiExportCSV(){
     else if (Number(r.tuDuyLapLuan) !== lv) warn.push(`Câu ${n}: TuDuyLapLuan ${r.tuDuyLapLuan} khác Level ${r.level}`);
     if (r.phanBien != null && r.phanBien !== '') warn.push(`Câu ${n}: PhanBien phải để trống ở giai đoạn này`);
   });
+  // Câu trùng chữ y hệt: KHÔNG tự gộp — báo STT để người quyết định giữ bản nào (xoá dòng thừa sau khi xuất)
+  const seenQ = new Map(), dupMsgs = [];
+  chosen.forEach((it, i) => { const k = aiNormQ(it.r.cauHoi); if (seenQ.has(k)) dupMsgs.push(`Câu ${i + 1} trùng chữ y hệt câu ${seenQ.get(k)} (cả hai đều được xuất)`); else seenQ.set(k, i + 1); });
+  dupMsgs.forEach(m => warn.push(m));
   if (warn.length && !confirm(`Có ${warn.length} điểm cần xem lại (app chỉ báo, không tự sửa):\n\n- ` + warn.slice(0, 15).join('\n- ') + (warn.length > 15 ? `\n... và ${warn.length - 15} điểm nữa` : '') + '\n\nVẫn tải CSV?')) return;
 
   const csvEscape = v => `"${String(v ?? '').replace(/"/g,'""')}"`;
   const tag = v => (v == null || v === '' ? '' : v);
-  const lines = [AI_CSV_HEADERS.map(csvEscape).join(',')];
+  // Cờ kiểm cơ học theo từng câu (STT = thứ tự trong file này) + kết quả Kiểm 2 đã lưu của phiên
+  const mech = new Map();
+  if (typeof aiMechanicalCheck === 'function'){
+    try { aiMechanicalCheck(chosen).flags.forEach(f => mech.set(f.n, (mech.get(f.n) ? mech.get(f.n) + ' | ' : '') + f.text)); } catch(e){}
+  }
+  const checks = (typeof aiSessionChecks === 'function') ? aiSessionChecks() : {};
+  const fmtAt = ms => { if (!ms) return ''; const d = new Date(ms), z = n => String(n).padStart(2, '0'); return `${z(d.getDate())}/${z(d.getMonth() + 1)}/${d.getFullYear()} ${z(d.getHours())}:${z(d.getMinutes())}`; };
+  const lines = [AI_CSV_HEADERS.concat(AI_CSV_EXTRA_HEADERS).map(csvEscape).join(',')];
   chosen.forEach((it, i) => {
     const r = it.r;
+    const c = (typeof aiQHash === 'function') ? (checks[aiQHash(r)] || checks[aiQHashLegacy(r)]) : null;
+    const prov = AI_PROVIDERS[it.pid];
     lines.push([i + 1, r.bai, r.skill, r.level, r.cauHoi, '', r.A, r.B, r.C, r.D, r.dapAnDung, r.giaiThich, r.nguon,
-      tag(r.tuDuyLapLuan), tag(r.moHinhHoa), tag(r.phanBien), tag(r.giaoTiep), tag(r.giaiQuyetVanDe)].map(csvEscape).join(','));
+      tag(r.tuDuyLapLuan), tag(r.moHinhHoa), tag(r.phanBien), tag(r.giaoTiep), tag(r.giaiQuyetVanDe),
+      it.model, prov ? prov.short : it.pid, it.turn || '', fmtAt(it.at), mech.get(i + 1) || '',
+      c ? c.pick || '' : '', c ? (c.hard || []).join(' | ') : '', c ? (c.soft || []).join(' | ') : '', c ? c.model || '' : ''].map(csvEscape).join(','));
   });
 
   const csvContent = '﻿' + lines.join('\r\n'); // BOM để Excel đọc đúng dấu tiếng Việt
@@ -253,4 +261,9 @@ function aiExportCSV(){
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
+  const st = document.getElementById('aiCheckPanel');   // báo kết quả ở dòng trạng thái nhỏ dưới hàng Duyệt lần 2
+  if (st){
+    st.textContent = `Đã tải CSV: ${chosen.length} câu, ${codes.length} mã bài` + (dupMsgs.length ? ` · ${dupMsgs.length} câu trùng chữ y hệt chưa gộp` : '');
+    st.title = st.textContent; st.style.color = '';
+  }
 }

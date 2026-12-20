@@ -411,7 +411,7 @@ function aiBindModelLoader(name, slot){
       if (my !== seq || slot.provId() !== pid) return;   // người dùng đã đổi hãng / dán key khác trong lúc chờ
       aiModelListCache[pid] = ids; aiModelLoadState[name] = sig;
       slot.refill(pid);
-      slot.note('Đã tải ' + ids.length + ' model từ ' + AI_PROVIDERS[pid].short + '. Chưa biết model nào miễn phí — xem trang hạn mức của hãng.', false);
+      slot.note('Đã tải ' + ids.length + ' model từ ' + AI_PROVIDERS[pid].short + (AI_QUOTA_SEED[pid] ? ' (hạn mức ghi ngày ' + AI_QUOTA_SEED[pid].asOf + ')' : ' — chưa biết model nào miễn phí'), false);
     } catch(e){
       if (my !== seq) return;
       aiModelLoadState[name] = '';
@@ -439,13 +439,13 @@ function aiMountProviderBar(){
   pSel.addEventListener('change', aiOnProviderChange);
   mSel.addEventListener('change', aiOnModelChange);
   mCus.addEventListener('input', aiOnModelChange);
-  const mNote = document.createElement('span'); mNote.id = 'aiModelNote'; mNote.style.cssText = 'flex-basis:100%;font-size:12px;color:var(--muted,#7a7468);display:none;';
+  const mNote = document.createElement('span'); mNote.id = 'aiModelNote'; mNote.style.cssText = 'flex-basis:100%;max-width:100%;font-size:12px;color:var(--muted,#7a7468);display:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;';
   bar.appendChild(pSel); bar.appendChild(mSel); bar.appendChild(mCus); bar.appendChild(mNote);
   keybar.insertBefore(bar, keybar.firstChild);
   aiBindModelLoader('main', {
     keyId: 'aiApiKey', provId: aiProviderId,
     refill: pid => { const keep = aiModelNow(); aiFillModelSel(pid, keep); aiRefreshProviderUI(); },
-    note: (t, isErr) => { mNote.textContent = t; mNote.style.display = t ? '' : 'none'; mNote.style.color = isErr ? 'var(--danger,#b3261e)' : ''; }
+    note: (t, isErr) => { mNote.textContent = t; mNote.title = t; mNote.style.display = t ? '' : 'none'; mNote.style.color = isErr ? 'var(--danger,#b3261e)' : ''; }
   });
 }
 function aiFillModelSel(pid, wanted){
@@ -944,7 +944,7 @@ async function aiSend(){
       ${aiRenderQuizTable(aiLastQuizRows)}
       ${metaHtml}
     `;
-    aiPushTurn({ role: 'model', rawText, ghiChu: parsed.ghiChu || '', rows: aiLastQuizRows, model: modelAtSend, pid: pidAtSend });
+    aiPushTurn({ role: 'model', rawText, ghiChu: parsed.ghiChu || '', rows: aiLastQuizRows, model: modelAtSend, pid: pidAtSend, at: Date.now() });
 
   } catch(err){
     thinkingEl.className = 'ai-msg error';
