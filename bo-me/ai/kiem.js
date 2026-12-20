@@ -2,13 +2,17 @@
 // NGUYÊN TẮC: mọi thứ ở đây CHỈ BÁO / GẮN CỜ — không tự sửa câu, không tự xoá câu, không tự đổi đáp án.
 // Người lớn vẫn là người duyệt cuối (quy ước mục 4: "Việc tự rà không thay cho bước người lớn duyệt").
 
-// ---------- Khoá nhận diện 1 câu (cùng nội dung câu hỏi = cùng khoá, khớp với cách gộp ở aiCollectSessionRows) ----------
-function aiQHash(r){
-  const s = aiNormQ(r && r.cauHoi);
+// ---------- Khoá nhận diện 1 câu: câu hỏi + 4 đáp án + đáp án đúng. Phiên bản sửa của cùng 1 câu (đổi đáp án/giải) có khoá riêng,
+// nên kết quả kiểm của bản cũ và bản mới không đè lên nhau (app không còn tự gộp câu trùng chữ). ----------
+function aiDjb(s){
   let h = 5381;
   for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
   return 'q' + (h >>> 0).toString(36) + '_' + s.length;
 }
+function aiQHash(r){
+  return aiDjb([aiNormQ(r && r.cauHoi), aiNormQ(r && r.A), aiNormQ(r && r.B), aiNormQ(r && r.C), aiNormQ(r && r.D), String((r && r.dapAnDung) || '').trim()].join('\u0001'));
+}
+function aiQHashLegacy(r){ return aiDjb(aiNormQ(r && r.cauHoi)); }   // khoá cũ (chỉ theo câu hỏi) — còn đọc được kết quả kiểm đã lưu từ trước
 
 function aiSessionChecks(create){
   const s = aiGetCurrentSession();
@@ -19,7 +23,7 @@ function aiSessionChecks(create){
 
 // Ô "Kiểm 2" ở cuối mỗi dòng bảng câu hỏi: — (chưa kiểm) | ✓ | ℹ n | ⚠ n (rê chuột để đọc lý do). Chỉ hiển thị, không bấm sửa được.
 function aiCheckCellHtml(r){
-  const c = aiSessionChecks()[aiQHash(r)];
+  const all = aiSessionChecks(), c = all[aiQHash(r)] || all[aiQHashLegacy(r)];
   let cell = '<span class="who">—</span>';
   if (c){
     const hard = c.hard || [], soft = c.soft || [];
@@ -39,8 +43,8 @@ function aiBookOf(text){
   const b = m[1].toUpperCase();
   return b === 'GIÁO ÁN' ? 'SGV' : b;   // quy ước: giáo án tính vào phần SGV
 }
-// "SGK tr.12" / "SBT tr.8–9" / "AI (dựa SGK tr.12)" / "SGK tr.12 (soạn lại)" / "... không rõ trang"
-const AI_NGUON_ITEM_RE = /^(AI \(dựa (SGK|SBT|SGV)[^()]*? tr\.\d+([–-]\d+)?\)|(SGK|SBT|SGV|Giáo án)( [^,;]*?)? tr\.\d+([–-]\d+)?( \(soạn lại\))?|(SGK|SBT|SGV|Giáo án)[^,;]*không rõ trang)$/;
+// "SGK tr.12" / "SBT tr.8–9" / "SBT Toán 6.pdf tr.36, bài 3.20" (quy ước lần 7: thêm số bài/ví dụ/mục sau số trang) / "AI (dựa SGK tr.12)" / "SGK tr.12 (soạn lại)" / "... không rõ trang"
+const AI_NGUON_ITEM_RE = /^(AI \(dựa (SGK|SBT|SGV)[^()]*? tr\.\d+([–-]\d+)?\)|(SGK|SBT|SGV|Giáo án)( [^,;]*?)? tr\.\d+([–-]\d+)?(, [^;]+?)?( \(soạn lại\))?|(SGK|SBT|SGV|Giáo án)[^,;]*không rõ trang)$/;
 function aiNguonItems(s){ return String(s || '').split(/\s*;\s*|\s*,\s*(?=(?:AI|SGK|SBT|SGV|Giáo án))/).map(x => x.trim()).filter(Boolean); }
 function aiNguonPages(s){
   const out = [];
