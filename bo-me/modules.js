@@ -25,7 +25,7 @@ const BO_ME_MODULES = [
   { id: 'thu-chi', dir: 'thu-chi', html: 'thu-chi.html', js: ['thu-chi.js'],
     tab: { key: 'thuchi', label: 'Thu chi', icon: '💰' }, nha: ['Tùng - Thư'] },
 
-  { id: 'ai', dir: 'ai', html: 'ai.html', css: ['ai.css'], js: ['chat.js', 'drive.js', 'quyuoc.js', 'kiem.js'],
+  { id: 'ai', dir: 'ai', html: 'ai.html', css: ['ai.css'], js: ['chat.js', 'drive.js', 'quyuoc.js', 'kiem.js', 'anh.js'],
     tab: { key: 'assistant', label: 'Trợ lý AI', icon: '🤖' }, nha: ['Tùng - Thư', 'Ngọc Anh'] }
 ];
 
