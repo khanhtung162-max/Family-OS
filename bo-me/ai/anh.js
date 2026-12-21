@@ -14,17 +14,22 @@ let aiAnhState = null;            // trạng thái hộp cắt ảnh đang mở
 // ---------- Lời nhắc thêm cho AI (gửi kèm khi có PDF đính kèm) ----------
 function aiAnhPromptNote(){
   return '[HÌNH MINH HOẠ — ngoại lệ cho quy tắc "câu cần hình thì không soạn": nếu một câu CẦN nhìn hình CÓ THẬT trong trang PDF đính kèm '
-    + '(hình vẽ, biểu tượng, biển báo, chữ cái in sẵn, bảng...) thì VẪN soạn câu đó và điền trường "hinh": '
-    + 'tep = số thứ tự PDF đính kèm ở danh sách trên; trang = số thứ tự trang TRONG phần đính kèm đó (trang đầu của phần đính kèm = 1); '
-    + 'khung = [ymin, xmin, ymax, xmax] thang 0-1000 ôm đúng vùng hình cần dùng. '
+    + '(hình vẽ, biểu tượng, biển báo, chữ cái in sẵn, bảng...) thì VẪN soạn câu đó và điền 4 trường hinh*: '
+    + 'hinhTep = số thứ tự PDF đính kèm ở danh sách trên; hinhTrang = số thứ tự trang TRONG phần đính kèm đó (trang đầu của phần đính kèm = 1); '
+    + 'hinhKhung = chuỗi "ymin,xmin,ymax,xmax" thang 0-1000 ôm đúng vùng hình cần dùng (ví dụ "680,149,741,611"); hinhMoTa = mô tả ngắn. '
     + 'CHỈ khoanh phần hình — không lấy chữ đề bài, lời giải, hay chú thích làm lộ đáp án. '
-    + 'Nội dung "cauHoi" vẫn phải tự đủ nghĩa (nhắc "quan sát hình"). Câu không cần hình thì bỏ trống "hinh". Không bịa hình không có trong trang.]\n\n';
+    + 'Nội dung "cauHoi" vẫn phải tự đủ nghĩa (nhắc "quan sát hình"). Câu không cần hình thì bỏ trống cả 4 trường hinh*. Không bịa hình không có trong trang.]\n\n';
 }
 
 // Gọi sau khi AI trả lời: gắn mã cho từng câu, nhớ PDF nguồn của hình (theo số thứ tự "tep" AI báo).
 function aiAnhPrepareRows(rows, pdfs){
   (rows || []).forEach((r, i) => {
     if (!r.anhId) r.anhId = 'a' + Date.now().toString(36) + i;
+    // AI trả 4 trường phẳng hinhTep/hinhTrang/hinhKhung/hinhMoTa (schema phẳng, tránh lỗi 503) -> gom lại thành r.hinh
+    if (!r.hinh && Number(r.hinhTrang) >= 1 && r.hinhKhung){
+      const k = String(r.hinhKhung).match(/-?\d+(?:\.\d+)?/g);
+      if (k && k.length === 4) r.hinh = { tep: Number(r.hinhTep) || 1, trang: Number(r.hinhTrang), khung: k.map(Number), moTa: r.hinhMoTa || '' };
+    }
     if (aiAnhHinhOk(r)){
       const n = Number(r.hinh.tep) || 1;
       const att = pdfs && pdfs[n - 1];

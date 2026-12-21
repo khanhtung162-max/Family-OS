@@ -17,7 +17,7 @@ const GEMINI_MODEL = "gemini-4-hydrogen";
 // Hydrogen BỎ QUA temperature / top_p / top_k nên app không gửi các tham số này.
 const GEMINI_THINKING_LEVEL_DEFAULT = "HIGH";   // mức chọn sẵn khi chưa có lựa chọn đã lưu, hoặc khi ô chọn không có trong trang
 const AI_THINKING_STORAGE_KEY = 'familyos_ai_thinking_level';
-const AI_CHAT_BUILD = '21/12/2026 · ảnh minh hoạ quiz (cắt từ trang PDF → Drive)';   // đổi chuỗi này mỗi lần sửa chat.js
+const AI_CHAT_BUILD = '22/12/2026 · hình: schema phẳng (hết 503) · thử lại tối đa 2 lần gọi, cách 5 giây';   // đổi chuỗi này mỗi lần sửa chat.js
 let aiThinkingLower = true;  // MẶC ĐỊNH gửi chữ thường ("high"): API Gemini hiện từ chối chữ HOA ở lần gọi đầu (báo 400). Tự đổi sang chữ HOA nếu chữ thường bị từ chối
 let aiThinkingCaseTried = 0;  // số lần đã đổi cách viết trong lỗi hiện tại (tối đa 1)
 // Lựa chọn hiện tại trên ô chọn (null = không gửi).
@@ -625,16 +625,10 @@ const AI_QUIZ_SCHEMA = {
           phanBien:       { type: "INTEGER", description: "Luôn bỏ trống ở giai đoạn này" },
           giaoTiep:       { type: "INTEGER", description: "1 nếu khớp bảng nhãn trong quy ước, không khớp thì bỏ trống" },
           giaiQuyetVanDe: { type: "INTEGER", description: "1 nếu khớp bảng nhãn trong quy ước, không khớp thì bỏ trống" },
-          hinh: {
-            type: "OBJECT",
-            description: "CHỈ điền khi câu hỏi cần nhìn một hình có thật trong trang PDF đính kèm; câu không cần hình thì bỏ trống cả trường này",
-            properties: {
-              tep:   { type: "INTEGER", description: "Số thứ tự PDF đính kèm chứa hình (theo danh sách (1), (2)... ở đầu yêu cầu)" },
-              trang: { type: "INTEGER", description: "Số thứ tự trang TRONG phần đính kèm đó (trang đầu của phần đính kèm = 1)" },
-              khung: { type: "ARRAY", items: { type: "INTEGER" }, description: "[ymin, xmin, ymax, xmax] thang 0-1000 của đúng vùng hình cần dùng" },
-              moTa:  { type: "STRING", description: "Mô tả ngắn hình (vd: 'bốn biển báo ở Luyện tập 2')" }
-            }
-          }
+          hinhTep:   { type: "INTEGER", description: "Chỉ điền khi câu cần hình có thật trong trang PDF đính kèm: số thứ tự PDF đính kèm chứa hình (theo (1), (2)... ở đầu yêu cầu). Câu không cần hình thì bỏ trống cả 4 trường hinh*" },
+          hinhTrang: { type: "INTEGER", description: "Số thứ tự trang TRONG phần đính kèm đó (trang đầu của phần đính kèm = 1)" },
+          hinhKhung: { type: "STRING", description: "Bốn số ymin,xmin,ymax,xmax thang 0-1000 của đúng vùng hình cần dùng, ví dụ 680,149,741,611" },
+          hinhMoTa:  { type: "STRING", description: "Mô tả ngắn hình (vd: bốn biển báo ở Luyện tập 2)" }
         },
         required: ["cauHoi","A","B","C","D","dapAnDung","level"]
       }
@@ -768,9 +762,9 @@ const sleep = ms => new Promise(r => setTimeout(r, ms));
 
 // Tự động thử lại khi gặp lỗi quá tải (503/UNAVAILABLE hoặc "high demand") — KHÔNG thử lại các lỗi khác
 // (sai key, hết quota, bị chặn an toàn...) vì thử lại không giúp ích gì trong các trường hợp đó.
-// Thời gian nghỉ tăng dần: 3s → 6s → 12s (exponential backoff), tối đa 3 lần thử lại.
+// Tối đa 2 lần gọi (1 lần đầu + 1 lần thử lại), cách nhau 5 giây — để không đốt lượt/phút của gói free khi Google quá tải kéo dài.
 async function aiCallWithRetry(apiKey, contents, onRetryNotice, prov = aiProv(), model = aiModelNow(), schema){
-  const delays = [3000, 6000, 12000];
+  const delays = [5000];
   let lastResult = null;
 
   for (let attempt = 0; attempt <= delays.length; attempt++){
@@ -920,7 +914,7 @@ async function aiSend(){
   inputEl.value = '';
   const btn = document.getElementById('aiSendBtn');
   const thinkingEl = aiAppendMsg('model', '<i>Đang chờ ' + prov.short + ' phản hồi...</i>');
-  aiRun = { ctl: new AbortController(), cancelled: false, phase: 'call', attempt: 1, total: 4, callStart: Date.now(), start: Date.now(), limitMs: 0, waitUntil: 0 };
+  aiRun = { ctl: new AbortController(), cancelled: false, phase: 'call', attempt: 1, total: 2, callStart: Date.now(), start: Date.now(), limitMs: 0, waitUntil: 0 };
   btn.disabled = false; btn.textContent = 'Dừng'; btn.onclick = aiStop;
   const tick = () => {
     if (!aiRun) return;
