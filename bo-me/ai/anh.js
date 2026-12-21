@@ -36,7 +36,10 @@ async function aiAnhIdbPut(id, b64, off){
       tx.oncomplete = res; tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error);
     });
     db.close();
-  } catch(e){ /* không lưu được thì thôi: vẫn dùng bộ nhớ tab */ }
+    const back = await aiAnhIdbGet(id);
+    if (!back || !back.b64){ console.warn('[ảnh quiz] Ghi PDF vào IndexedDB xong nhưng đọc lại không thấy:', id); return false; }
+    return true;
+  } catch(e){ console.warn('[ảnh quiz] KHÔNG lưu được PDF nguồn vào IndexedDB (tải lại trang sẽ mất PDF):', e && e.message || e); return false; }
 }
 async function aiAnhIdbGet(id){
   try {
@@ -78,10 +81,13 @@ function aiAnhPrepareRows(rows, pdfs){
       const n = Number(r.hinh.tep) || 1;
       const att = pdfs && pdfs[n - 1];
       if (att && att.base64){
-        aiAnhSources[att.id] = att.base64;
-        aiAnhOffsets[att.id] = 0;
-        aiAnhIdbPut(att.id, att.base64, 0);
-        r.anhAttId = att.id;
+        // att.id chỉ là số đếm 1,2,3... và quay về 1 mỗi lần tải lại trang -> dùng khoá riêng, duy nhất theo từng lần đính kèm
+        if (!att.anhKey) att.anhKey = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7) + '_' + att.id;
+        const key = att.anhKey;
+        aiAnhSources[key] = att.base64;
+        aiAnhOffsets[key] = 0;
+        if (!att.anhSaved){ att.anhSaved = true; aiAnhIdbPut(key, att.base64, 0).then(ok => { if (!ok) att.anhSaved = false; }); }
+        r.anhAttId = key;
         r.anhAttLabel = att.label;
         r.anhAttPages = att.meta ? (att.meta.to - att.meta.from + 1) : 0;
       }
