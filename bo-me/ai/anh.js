@@ -177,10 +177,7 @@ async function aiAnhShow(id, list){
     pageCanvas: null, crop: null, busy: '', err: '', pages: r.anhAttPages || 0, redo: false, drag: null
   };
   if (!(await aiAnhEnsureSource(r.anhAttId))){
-    aiAnhState.needPdf = true;
-    const m = String(r.anhAttLabel || '').match(/trang\s*(\d+)\s*[–-]\s*(\d+)/i);
-    aiAnhState.guessFrom = m ? Number(m[1]) : 1;
-    aiAnhState.err = 'File PDF đã đính kèm lúc soạn câu này không còn trong bộ nhớ (đã tải lại trang từ trước khi có tính năng lưu lại). Chọn lại file PDF bên dưới, hoặc đính kèm lại rồi nhờ AI soạn lại.';
+    aiAnhState.err = 'Không còn file PDF nguồn của câu này (lô soạn trước khi app biết lưu PDF). Câu soạn từ nay về sau sẽ cắt được dù tải lại trang.';
     aiAnhRender();
     return;
   }
@@ -190,26 +187,9 @@ async function aiAnhShow(id, list){
 }
 
 
-async function aiAnhRepick(file){
-  const st = aiAnhState; if (!st || !file) return;
-  const offEl = document.getElementById('aiAnhOffIn');                       // đọc ô "trang đầu" TRƯỚC khi vẽ lại hộp
-  const firstTyped = Math.round(Number(offEl && offEl.value)) || 0;
-  st.err = ''; st.busy = 'Đang đọc file PDF...'; aiAnhRender();
-  try {
-    const b64 = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1] || ''); fr.onerror = () => rej(fr.error); fr.readAsDataURL(file); });
-    if (!b64) throw new Error('Không đọc được file.');
-    await aiAnhLoadPdfjs();
-    const doc = await pdfjsLib.getDocument({ data: aiAnhB64ToBytes(b64) }).promise;
-    const first = Math.max(1, firstTyped || st.guessFrom || 1);
-    const want = st.row.anhAttPages || 0;
-    const off = (want && doc.numPages === want) ? 0 : first - 1;   // file đúng bằng đoạn đã cắt -> không cộng; file dài hơn (cả sách) -> cộng theo trang đầu
-    aiAnhSources[st.attId] = b64; aiAnhOffsets[st.attId] = off; aiAnhDocs.delete(st.attId);
-    aiAnhIdbPut(st.attId, b64, off);
-    st.needPdf = false;
-    await aiAnhShow(st.id, st.list);
-  } catch(e){
-    st.busy = ''; st.err = e.message || String(e); aiAnhRender();
-  }
+function aiAnhAbortBusy(){   // thoát trạng thái chờ nếu bị kẹt (cửa sổ Google không hiện, mạng treo...)
+  const st = aiAnhState; if (!st) return;
+  st.busy = ''; st.abort = (st.abort || 0) + 1; aiAnhPicking = false; aiAnhRender();
 }
 
 async function aiAnhGoto(delta){
@@ -413,6 +393,7 @@ function aiAnhRender(){
     modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9999;display:flex;align-items:center;justify-content:center;padding:10px;';
     document.body.appendChild(modal);
   }
+  modal.style.zIndex = aiAnhPicking ? '1000' : '9999';   // hộp Google Picker có z-index ~1202: hạ hộp ảnh xuống dưới nó, vẫn nhìn thấy nút 'dừng chờ'
   const written = !!st.row.linkAnh && !st.redo;
   const n = st.list.length;
   const arrow = (dir, disabled) => `<button onclick="aiAnhGoto(${dir})" ${disabled ? 'disabled' : ''} title="${dir < 0 ? 'Ảnh trước (phím ←)' : 'Ảnh sau (phím →)'}" style="flex:none;width:46px;height:46px;border-radius:50%;border:1px solid #bbb;background:${disabled ? '#eee' : '#fff'};color:${disabled ? '#bbb' : '#222'};font-size:24px;line-height:1;cursor:${disabled ? 'default' : 'pointer'};box-shadow:0 1px 4px rgba(0,0,0,.2);">${dir < 0 ? '‹' : '›'}</button>`;
@@ -428,11 +409,7 @@ function aiAnhRender(){
         <div style="font-size:13px;margin-bottom:4px;">${escapeHtml(st.row.cauHoi || '')}</div>
         ${st.row.hinh && st.row.hinh.moTa ? `<div style="font-size:12px;color:var(--muted,#777);">AI mô tả hình: ${escapeHtml(st.row.hinh.moTa)} · nguồn: ${escapeHtml(st.row.anhAttLabel || '')}</div>` : ''}
         ${st.err ? `<div class="err" style="color:#b00020;margin:6px 0;">${escapeHtml(st.err)}</div>` : ''}
-        ${st.busy ? `<div style="margin:6px 0;"><i>${escapeHtml(st.busy)}</i></div>` : ''}
-        ${st.needPdf && !st.busy ? `<div style="margin:6px 0 10px;padding:8px 10px;border:1px dashed #b00020;border-radius:8px;font-size:13px;">
-          <div>📎 Chọn lại file PDF nguồn: <input type="file" accept="application/pdf" onchange="aiAnhRepick(this.files[0])"></div>
-          <div style="margin-top:4px;color:var(--muted,#777);">Nếu file chọn là <b>cả cuốn sách</b>, trang 1 của đoạn đính kèm nằm ở trang
-            <input id="aiAnhOffIn" type="number" min="1" value="${st.guessFrom || 1}" style="width:60px;"> của file đó (theo nhãn nguồn: ${escapeHtml(st.row.anhAttLabel || '')}). Nếu file chỉ gồm đúng ${st.row.anhAttPages || '?'} trang đã cắt thì bỏ qua ô này.</div></div>` : ''}
+        ${st.busy ? `<div style="margin:6px 0;"><i>${escapeHtml(st.busy)}</i> <a href="#" onclick="aiAnhAbortBusy();return false;" style="font-size:12px;">dừng chờ</a></div>` : ''}
       </div>
       <div style="display:flex;align-items:center;gap:10px;padding:8px 12px;">
         ${arrow(-1, st.idx <= 0 || !!st.busy)}
@@ -474,11 +451,20 @@ function aiAnhRender(){
   aiAnhPaintCrop();
 }
 
+
+// Hộp chọn thư mục của Google (z-index ~1202) nằm dưới hộp ảnh (9999) nên bị che mất: hạ hộp ảnh xuống 1000 trong lúc chọn.
+let aiAnhPicking = false;
+async function aiAnhPickFolderVisible(){
+  aiAnhPicking = true; aiAnhRender();
+  try { return await FOAuth.pickDriveFolder({ title: 'Chọn thư mục "Ảnh quiz" (chỉ hỏi 1 lần cho cả lô)' }); }
+  finally { aiAnhPicking = false; aiAnhRender(); }
+}
+
 async function aiAnhPickFolder(){
   const st = aiAnhState;
   try {
     if (!window.FOAuth || !FOAuth.getSession()) throw new Error('Cần đăng nhập Google ở thanh Drive phía trên trước.');
-    const f = await FOAuth.pickDriveFolder({ title: 'Chọn thư mục "Ảnh quiz"' });
+    const f = await aiAnhPickFolderVisible();
     if (f){ aiAnhFolder = f; try { localStorage.setItem(AI_ANH_FOLDER_KEY, JSON.stringify(f)); } catch(e){} }
   } catch(e){ if (st) st.err = e.message || String(e); }
   aiAnhRender();
@@ -497,13 +483,16 @@ function aiAnhFileName(r){
 
 async function aiAnhAccept(){
   const st = aiAnhState; if (!st || !st.crop || st.busy || aiAnhLocked(st)) return;
-  const row = st.row;
+  const row = st.row, abort0 = st.abort || 0;
   st.err = ''; st.busy = 'Đang ghi ảnh vào Drive...'; aiAnhRender();
   try {
     if (!window.FOAuth || !FOAuth.getSession()) throw new Error('Phiên Google đã hết hạn hoặc chưa đăng nhập — đăng nhập ở thanh Drive phía trên rồi bấm lại.');
     if (!aiAnhFolder){
-      const f = await FOAuth.pickDriveFolder({ title: 'Chọn thư mục "Ảnh quiz" (chỉ hỏi 1 lần cho cả lô)' });
-      if (!f){ st.busy = ''; if (aiAnhState === st) aiAnhRender(); return; }   // huỷ chọn: chưa lưu gì
+      st.busy = 'Đang chờ bạn chọn thư mục trong cửa sổ Google...'; aiAnhRender();
+      const f = await aiAnhPickFolderVisible();
+      if (!f){ st.busy = ''; if (aiAnhState === st) aiAnhRender(); return; }
+      if ((st.abort || 0) !== abort0) return;   // bạn đã bấm 'dừng chờ'
+      st.busy = 'Đang ghi ảnh vào Drive...';   // huỷ chọn: chưa lưu gì
       aiAnhFolder = f; try { localStorage.setItem(AI_ANH_FOLDER_KEY, JSON.stringify(f)); } catch(_){}
     }
     const blob = await new Promise(res => st.crop.toBlob(res, 'image/png'));
