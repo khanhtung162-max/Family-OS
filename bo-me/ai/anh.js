@@ -8,8 +8,52 @@
 const AI_ANH_FOLDER_KEY = 'familyos_ai_anh_folder';
 let aiAnhFolder = (function(){ try { return JSON.parse(localStorage.getItem(AI_ANH_FOLDER_KEY) || 'null'); } catch(e){ return null; } })();
 const aiAnhSources = {};          // id file đính kèm -> base64 PDF (chỉ trong bộ nhớ tab)
+const aiAnhOffsets = {};          // id file đính kèm -> số trang cần cộng thêm khi đọc trang từ file đã chọn lại
 const aiAnhDocs = new Map();      // id file đính kèm -> tài liệu pdf.js đã mở
 let aiAnhState = null;            // trạng thái hộp cắt ảnh đang mở
+
+
+// ---------- Lưu PDF nguồn vào IndexedDB để tải lại trang không mất ----------
+function aiAnhIdb(){
+  return new Promise((res, rej) => {
+    try {
+      const rq = indexedDB.open('familyos_ai_anh', 1);
+      rq.onupgradeneeded = () => rq.result.createObjectStore('pdf');
+      rq.onsuccess = () => res(rq.result);
+      rq.onerror = () => rej(rq.error);
+    } catch(e){ rej(e); }
+  });
+}
+async function aiAnhIdbPut(id, b64, off){
+  try {
+    const db = await aiAnhIdb();
+    await new Promise((res, rej) => {
+      const tx = db.transaction('pdf', 'readwrite'), os = tx.objectStore('pdf');
+      os.put({ b64, off: off || 0, t: Date.now() }, id);
+      // dọn mục cũ hơn 14 ngày
+      const cur = os.openCursor();
+      cur.onsuccess = () => { const c = cur.result; if (!c) return; if (c.value && Date.now() - (c.value.t || 0) > 14 * 864e5) c.delete(); c.continue(); };
+      tx.oncomplete = res; tx.onerror = () => rej(tx.error); tx.onabort = () => rej(tx.error);
+    });
+    db.close();
+  } catch(e){ /* không lưu được thì thôi: vẫn dùng bộ nhớ tab */ }
+}
+async function aiAnhIdbGet(id){
+  try {
+    const db = await aiAnhIdb();
+    const v = await new Promise((res, rej) => { const rq = db.transaction('pdf').objectStore('pdf').get(id); rq.onsuccess = () => res(rq.result); rq.onerror = () => rej(rq.error); });
+    db.close();
+    return v || null;
+  } catch(e){ return null; }
+}
+// Bảo đảm PDF nguồn của một đính kèm đã có trong bộ nhớ (lấy từ IndexedDB nếu tab vừa tải lại)
+async function aiAnhEnsureSource(attId){
+  if (!attId) return false;
+  if (aiAnhSources[attId]) return true;
+  const v = await aiAnhIdbGet(attId);
+  if (v && v.b64){ aiAnhSources[attId] = v.b64; aiAnhOffsets[attId] = v.off || 0; return true; }
+  return false;
+}
 
 // ---------- Lời nhắc thêm cho AI (gửi kèm khi có PDF đính kèm) ----------
 function aiAnhPromptNote(){
@@ -35,6 +79,8 @@ function aiAnhPrepareRows(rows, pdfs){
       const att = pdfs && pdfs[n - 1];
       if (att && att.base64){
         aiAnhSources[att.id] = att.base64;
+        aiAnhOffsets[att.id] = 0;
+        aiAnhIdbPut(att.id, att.base64, 0);
         r.anhAttId = att.id;
         r.anhAttLabel = att.label;
         r.anhAttPages = att.meta ? (att.meta.to - att.meta.from + 1) : 0;
@@ -130,14 +176,40 @@ async function aiAnhShow(id, list){
     box: (h.khung || [0, 0, 1000, 1000]).map(n => Math.max(0, Math.min(1000, Math.round(Number(n)) || 0))),
     pageCanvas: null, crop: null, busy: '', err: '', pages: r.anhAttPages || 0, redo: false, drag: null
   };
-  if (!r.anhAttId || !aiAnhSources[r.anhAttId]){
-    aiAnhState.err = 'Phần PDF đã đính kèm lúc soạn câu này không còn trong bộ nhớ tab (đã tải lại trang?). Đính kèm lại đúng trang rồi nhờ AI soạn lại câu này.';
+  if (!(await aiAnhEnsureSource(r.anhAttId))){
+    aiAnhState.needPdf = true;
+    const m = String(r.anhAttLabel || '').match(/trang\s*(\d+)\s*[–-]\s*(\d+)/i);
+    aiAnhState.guessFrom = m ? Number(m[1]) : 1;
+    aiAnhState.err = 'File PDF đã đính kèm lúc soạn câu này không còn trong bộ nhớ (đã tải lại trang từ trước khi có tính năng lưu lại). Chọn lại file PDF bên dưới, hoặc đính kèm lại rồi nhờ AI soạn lại.';
     aiAnhRender();
     return;
   }
   aiAnhState.busy = 'Đang đọc trang PDF...';
   aiAnhRender();
   await aiAnhLoadPage();
+}
+
+
+async function aiAnhRepick(file){
+  const st = aiAnhState; if (!st || !file) return;
+  const offEl = document.getElementById('aiAnhOffIn');                       // đọc ô "trang đầu" TRƯỚC khi vẽ lại hộp
+  const firstTyped = Math.round(Number(offEl && offEl.value)) || 0;
+  st.err = ''; st.busy = 'Đang đọc file PDF...'; aiAnhRender();
+  try {
+    const b64 = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(',')[1] || ''); fr.onerror = () => rej(fr.error); fr.readAsDataURL(file); });
+    if (!b64) throw new Error('Không đọc được file.');
+    await aiAnhLoadPdfjs();
+    const doc = await pdfjsLib.getDocument({ data: aiAnhB64ToBytes(b64) }).promise;
+    const first = Math.max(1, firstTyped || st.guessFrom || 1);
+    const want = st.row.anhAttPages || 0;
+    const off = (want && doc.numPages === want) ? 0 : first - 1;   // file đúng bằng đoạn đã cắt -> không cộng; file dài hơn (cả sách) -> cộng theo trang đầu
+    aiAnhSources[st.attId] = b64; aiAnhOffsets[st.attId] = off; aiAnhDocs.delete(st.attId);
+    aiAnhIdbPut(st.attId, b64, off);
+    st.needPdf = false;
+    await aiAnhShow(st.id, st.list);
+  } catch(e){
+    st.busy = ''; st.err = e.message || String(e); aiAnhRender();
+  }
 }
 
 async function aiAnhGoto(delta){
@@ -154,8 +226,9 @@ async function aiAnhRenderPage(attId, pageNo){
     doc = await pdfjsLib.getDocument({ data: aiAnhB64ToBytes(aiAnhSources[attId]) }).promise;
     aiAnhDocs.set(attId, doc);
   }
-  if (pageNo < 1 || pageNo > doc.numPages) throw new Error(`Trang ${pageNo} không có — phần đính kèm này chỉ có ${doc.numPages} trang.`);
-  const page = await doc.getPage(pageNo);
+  const real = pageNo + (aiAnhOffsets[attId] || 0);
+  if (pageNo < 1 || real < 1 || real > doc.numPages) throw new Error(`Trang ${pageNo} không có — file này chỉ có ${doc.numPages} trang (đang cộng thêm ${aiAnhOffsets[attId] || 0}).`);
+  const page = await doc.getPage(real);
   const vp = page.getViewport({ scale: 2.5 });
   const c = document.createElement('canvas');
   c.width = Math.round(vp.width); c.height = Math.round(vp.height);
@@ -170,7 +243,7 @@ async function aiAnhLoadPage(){
   try {
     const res = await aiAnhRenderPage(st.attId, st.page);
     if (aiAnhState !== st || st.id !== idAtStart) return;   // đã chuyển sang ảnh khác
-    st.pages = res.pages;
+    st.pages = (aiAnhOffsets[st.attId] && st.row.anhAttPages) ? st.row.anhAttPages : res.pages;
     st.pageCanvas = res.canvas;
   } catch(e){
     st.pageCanvas = null; st.err = e.message || String(e);
@@ -356,6 +429,10 @@ function aiAnhRender(){
         ${st.row.hinh && st.row.hinh.moTa ? `<div style="font-size:12px;color:var(--muted,#777);">AI mô tả hình: ${escapeHtml(st.row.hinh.moTa)} · nguồn: ${escapeHtml(st.row.anhAttLabel || '')}</div>` : ''}
         ${st.err ? `<div class="err" style="color:#b00020;margin:6px 0;">${escapeHtml(st.err)}</div>` : ''}
         ${st.busy ? `<div style="margin:6px 0;"><i>${escapeHtml(st.busy)}</i></div>` : ''}
+        ${st.needPdf && !st.busy ? `<div style="margin:6px 0 10px;padding:8px 10px;border:1px dashed #b00020;border-radius:8px;font-size:13px;">
+          <div>📎 Chọn lại file PDF nguồn: <input type="file" accept="application/pdf" onchange="aiAnhRepick(this.files[0])"></div>
+          <div style="margin-top:4px;color:var(--muted,#777);">Nếu file chọn là <b>cả cuốn sách</b>, trang 1 của đoạn đính kèm nằm ở trang
+            <input id="aiAnhOffIn" type="number" min="1" value="${st.guessFrom || 1}" style="width:60px;"> của file đó (theo nhãn nguồn: ${escapeHtml(st.row.anhAttLabel || '')}). Nếu file chỉ gồm đúng ${st.row.anhAttPages || '?'} trang đã cắt thì bỏ qua ô này.</div></div>` : ''}
       </div>
       <div style="display:flex;align-items:center;gap:10px;padding:8px 12px;">
         ${arrow(-1, st.idx <= 0 || !!st.busy)}
@@ -465,10 +542,9 @@ function aiAnhBarHtml(rows){
   const all = (rows || []).filter(r => r && (aiAnhHinhOk(r) || r.linkAnh));
   if (!all.length) return '';
   const done = all.filter(r => r.linkAnh).length;
-  const noPdf = all.filter(r => !r.linkAnh && !(r.anhAttId && aiAnhSources[r.anhAttId])).length;
   const first = all.find(r => !r.linkAnh) || all[0];
   return `<div style="margin:6px 0;padding:8px 10px;border:1px dashed var(--line,#bbb);border-radius:8px;font-size:13px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
-    <span>🖼 ${all.length} câu có hình · đã ghi: ${done} · còn lại: ${all.length - done}${noPdf ? ` · <b style="color:#b00020;">${noPdf} câu mất PDF trong bộ nhớ (đã tải lại trang)</b>` : ''}</span>
+    <span>🖼 ${all.length} câu có hình · đã ghi: ${done} · còn lại: ${all.length - done}</span>
     <button class="btn" onclick="aiAnhOpen('${first.anhId}')">🖼 Cắt ảnh — xem từng ảnh</button>
   </div>`;
 }
