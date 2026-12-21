@@ -911,7 +911,7 @@ function renderAbcQuestion() {
         <span class="quiz-chip" style="background:#EBE1FF;color:#5B3BA6;">Câu ${viTri}/${soCau}</span>
         <button class="flag-btn" id="flagBtn" onclick="flagCurrentQuestion('abc', this)">🚩 Báo lỗi câu này</button>
       </div>
-      ${q['Link ảnh'] ? `<img class="quiz-img" src="${toDirectDriveLink(q['Link ảnh'])}">` : ''}
+      ${q['Link ảnh'] ? `<img class="quiz-img" src="${toDirectDriveLink(q['Link ảnh'])}" data-fb="${driveImgFallbacks(q['Link ảnh']).join('|')}" onerror="driveImgFallback(this)">` : ''}
       <div class="quiz-question">${q['Câu hỏi']}</div>
       <div class="answers">${optionsHtml}</div>
       <div class="feedback" id="feedback"></div>
@@ -1082,10 +1082,32 @@ function answerDS(idx, chosen, correct) {
 }
 
 
+function driveIdFromUrl(url) {
+  const m = url.match(/\/d\/([^\/?#]+)/) || url.match(/[?&]id=([^&#]+)/);
+  return m ? m[1] : null;
+}
+
+// Link ảnh Drive: thử lần lượt thumbnail → uc?export=view → lh3 (Google hay chặn kiểu uc?export=view)
 function toDirectDriveLink(url) {
-  const match = url.match(/\/d\/(.+?)\//);
-  if (match) return `https://drive.google.com/uc?export=view&id=${match[1]}`;
+  const id = driveIdFromUrl(url);
+  if (id) return `https://drive.google.com/thumbnail?id=${id}&sz=w1000`;
   return url;
+}
+
+function driveImgFallbacks(url) {
+  const id = driveIdFromUrl(url);
+  if (!id) return [];
+  return [
+    `https://drive.google.com/uc?export=view&id=${id}`,
+    `https://lh3.googleusercontent.com/d/${id}`
+  ];
+}
+
+function driveImgFallback(img) {
+  const list = (img.dataset.fb || '').split('|').filter(Boolean);
+  if (!list.length) { img.onerror = null; return; }
+  img.dataset.fb = list.slice(1).join('|');
+  img.src = list[0];
 }
 
 function answerQuiz(btn, letter, correctLetter) {
