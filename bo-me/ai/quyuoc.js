@@ -242,7 +242,7 @@ function aiExportCSV(){
       const r = it.r;
       const c = (typeof aiQHash === 'function') ? (checks[aiQHash(r)] || (typeof aiQHashLegacy === 'function' ? checks[aiQHashLegacy(r)] : null)) : null;   // chịu được kiem.js bản cũ
       const prov = AI_PROVIDERS[it.pid];
-      lines.push([i + 1, r.bai, r.skill, r.level, r.cauHoi, '', r.A, r.B, r.C, r.D, r.dapAnDung, r.giaiThich, r.nguon,
+      lines.push([i + 1, r.bai, r.skill, r.level, r.cauHoi, r.linkAnh || '', r.A, r.B, r.C, r.D, r.dapAnDung, r.giaiThich, r.nguon,
         tag(r.tuDuyLapLuan), tag(r.moHinhHoa), tag(r.phanBien), tag(r.giaoTiep), tag(r.giaiQuyetVanDe),
         it.model, prov ? prov.short : it.pid, it.turn || '', fmtAt(it.at), mech.get(i + 1) || '',
         c ? c.pick || '' : '', c ? (c.hard || []).join(' | ') : '', c ? (c.soft || []).join(' | ') : '', c ? c.model || '' : ''].map(csvEscape).join(','));

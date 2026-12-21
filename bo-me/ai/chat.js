@@ -17,8 +17,9 @@ const GEMINI_MODEL = "gemini-4-hydrogen";
 // Hydrogen BỎ QUA temperature / top_p / top_k nên app không gửi các tham số này.
 const GEMINI_THINKING_LEVEL_DEFAULT = "HIGH";   // mức chọn sẵn khi chưa có lựa chọn đã lưu, hoặc khi ô chọn không có trong trang
 const AI_THINKING_STORAGE_KEY = 'familyos_ai_thinking_level';
-const AI_CHAT_BUILD = '18/12/2026 · nhiều nhà cung cấp';   // đổi chuỗi này mỗi lần sửa chat.js
-let aiThinkingLower = false; // tự chuyển true nếu API chỉ nhận chữ thường ("high") thay vì chữ HOA ("HIGH")
+const AI_CHAT_BUILD = '21/12/2026 · ảnh minh hoạ quiz (cắt từ trang PDF → Drive)';   // đổi chuỗi này mỗi lần sửa chat.js
+let aiThinkingLower = true;  // MẶC ĐỊNH gửi chữ thường ("high"): API Gemini hiện từ chối chữ HOA ở lần gọi đầu (báo 400). Tự đổi sang chữ HOA nếu chữ thường bị từ chối
+let aiThinkingCaseTried = 0;  // số lần đã đổi cách viết trong lỗi hiện tại (tối đa 1)
 // Lựa chọn hiện tại trên ô chọn (null = không gửi).
 function aiThinkingChoice(){
   if (aiProviderId() !== 'gemini') return null;   // mức suy nghĩ chỉ áp dụng cho Gemini
@@ -623,7 +624,17 @@ const AI_QUIZ_SCHEMA = {
           moHinhHoa:      { type: "INTEGER", description: "1 nếu khớp bảng nhãn trong quy ước, không khớp thì bỏ trống" },
           phanBien:       { type: "INTEGER", description: "Luôn bỏ trống ở giai đoạn này" },
           giaoTiep:       { type: "INTEGER", description: "1 nếu khớp bảng nhãn trong quy ước, không khớp thì bỏ trống" },
-          giaiQuyetVanDe: { type: "INTEGER", description: "1 nếu khớp bảng nhãn trong quy ước, không khớp thì bỏ trống" }
+          giaiQuyetVanDe: { type: "INTEGER", description: "1 nếu khớp bảng nhãn trong quy ước, không khớp thì bỏ trống" },
+          hinh: {
+            type: "OBJECT",
+            description: "CHỈ điền khi câu hỏi cần nhìn một hình có thật trong trang PDF đính kèm; câu không cần hình thì bỏ trống cả trường này",
+            properties: {
+              tep:   { type: "INTEGER", description: "Số thứ tự PDF đính kèm chứa hình (theo danh sách (1), (2)... ở đầu yêu cầu)" },
+              trang: { type: "INTEGER", description: "Số thứ tự trang TRONG phần đính kèm đó (trang đầu của phần đính kèm = 1)" },
+              khung: { type: "ARRAY", items: { type: "INTEGER" }, description: "[ymin, xmin, ymax, xmax] thang 0-1000 của đúng vùng hình cần dùng" },
+              moTa:  { type: "STRING", description: "Mô tả ngắn hình (vd: 'bốn biển báo ở Luyện tập 2')" }
+            }
+          }
         },
         required: ["cauHoi","A","B","C","D","dapAnDung","level"]
       }
@@ -651,11 +662,11 @@ function aiNangLucText(r){
 
 function aiRenderQuizTable(rows){
   if (!rows || !rows.length) return '<div class="empty-note">Không có câu hỏi nào trong phản hồi.</div>';
-  const head = `<tr><th>Bài</th><th>Câu hỏi</th><th>A</th><th>B</th><th>C</th><th>D</th><th>Đáp án</th><th>Nguồn</th><th>Level</th><th>Skill</th><th>Năng lực</th><th>Kiểm 2</th></tr>`;
+  const head = `<tr><th>Bài</th><th>Câu hỏi</th><th>A</th><th>B</th><th>C</th><th>D</th><th>Đáp án</th><th>Nguồn</th><th>Level</th><th>Skill</th><th>Năng lực</th><th>Hình</th><th>Kiểm 2</th></tr>`;
   const body = rows.map(r => `<tr>
     <td>${escapeHtml(r.bai||'')}</td><td>${escapeHtml(r.cauHoi||'')}</td>
     <td>${escapeHtml(r.A||'')}</td><td>${escapeHtml(r.B||'')}</td><td>${escapeHtml(r.C||'')}</td><td>${escapeHtml(r.D||'')}</td>
-    <td>${escapeHtml(r.dapAnDung||'')}</td><td>${escapeHtml(r.nguon||'')}</td><td>${escapeHtml(String(r.level||''))}</td><td>${escapeHtml(r.skill||'')}</td><td>${escapeHtml(aiNangLucText(r))}</td>${typeof aiCheckCellHtml === 'function' ? aiCheckCellHtml(r) : '<td></td>'}
+    <td>${escapeHtml(r.dapAnDung||'')}</td><td>${escapeHtml(r.nguon||'')}</td><td>${escapeHtml(String(r.level||''))}</td><td>${escapeHtml(r.skill||'')}</td><td>${escapeHtml(aiNangLucText(r))}</td><td>${typeof aiAnhCellHtml === 'function' ? aiAnhCellHtml(r) : ''}</td>${typeof aiCheckCellHtml === 'function' ? aiCheckCellHtml(r) : '<td></td>'}
   </tr>`).join('');
   return `<table class="ai-quiz-table">${head}${body}</table>`;
 }
@@ -765,12 +776,13 @@ async function aiCallWithRetry(apiKey, contents, onRetryNotice, prov = aiProv(),
   for (let attempt = 0; attempt <= delays.length; attempt++){
     if (aiRun){ aiRun.attempt = attempt + 1; aiRun.total = delays.length + 1; }
     lastResult = await aiCallOnce(apiKey, contents, aiThinkingLevelNow(), prov, model, schema);
-    if (lastResult.ok) return lastResult;
+    if (lastResult.ok){ aiThinkingCaseTried = 0; return lastResult; }
 
     const msg = (lastResult.data && lastResult.data.error && lastResult.data.error.message) || '';
-    if (lastResult.status === 400 && /thinking/i.test(msg) && aiThinkingChoice() && !aiThinkingLower){
-      aiThinkingLower = true;   // thử đúng 1 lần với chữ thường, rồi nhớ cách viết đã chạy được
-      console.warn('[Gemini] API không nhận thinkingLevel viết HOA — thử lại bằng chữ thường:', msg);
+    if (lastResult.status === 400 && /thinking/i.test(msg) && aiThinkingChoice() && aiThinkingCaseTried < 1){
+      aiThinkingCaseTried++;
+      aiThinkingLower = !aiThinkingLower;   // thử đúng 1 lần với cách viết còn lại, rồi nhớ cách đã chạy được
+      console.warn('[Gemini] API không nhận thinkingLevel — đổi sang ' + (aiThinkingLower ? 'chữ thường' : 'chữ HOA') + ' và thử lại:', msg);
       attempt--; continue;
     }
     const isOverload = lastResult.status === 503 || lastResult.status === 529 || /high demand|overloaded|unavailable/i.test(msg);
@@ -932,7 +944,7 @@ async function aiSend(){
   const hasDocs = pdfs.length || texts.length;
   const textForModel = ctx.text
     + texts.map(a => `=== TÀI LIỆU: ${a.label} ===\n${a.text}\n\n`).join('')
-    + (pdfs.length ? aiPdfNote(pdfs) : '')
+    + (pdfs.length ? aiPdfNote(pdfs) + (typeof aiAnhPromptNote === 'function' ? aiAnhPromptNote() : '') : '')
     + (hasDocs ? '[Câu hỏi lấy từ tài liệu nào phải ghi rõ tên tài liệu + trang/mục ở cột nguồn; không bịa nội dung không có trong tài liệu.]\n\n' : '')
     + (ctx.text || hasDocs ? '=== YÊU CẦU ===\n' : '') + userText;
   const currentParts = [
@@ -992,6 +1004,7 @@ async function aiSend(){
     aiHistory.push({ role: 'model', text: rawText });
 
     aiLastQuizRows = Array.isArray(parsed.cauHoi) ? parsed.cauHoi : [];
+    if (typeof aiAnhPrepareRows === 'function') aiAnhPrepareRows(aiLastQuizRows, pdfs);   // gắn mã cho từng câu + nhớ PDF nguồn của hình (nếu có)
 
     thinkingEl.innerHTML = `
       ${swHtml}
