@@ -101,43 +101,77 @@ function aiAnhB64ToBytes(b64){
   return out;
 }
 
-// ---------- Hộp cắt ảnh ----------
+// ---------- Hộp cắt ảnh: xem từng ảnh, tiến/lùi, kéo chuột để cắt ----------
+function aiAnhSiblingIds(id){
+  const session = aiGetCurrentSession();
+  if (!session) return [id];
+  for (const t of session.turns){
+    if (t.role === 'model' && Array.isArray(t.rows) && t.rows.some(x => x.anhId === id)){
+      return t.rows.filter(r => r.anhId && (aiAnhHinhOk(r) || r.linkAnh)).map(r => r.anhId);
+    }
+  }
+  return [id];
+}
+
 async function aiAnhOpen(id){
   const r = aiAnhRowById(id);
   if (!r) return;
-  if (!r.anhAttId || !aiAnhSources[r.anhAttId]){
-    alert('Phần PDF đã đính kèm lúc soạn câu này không còn trong bộ nhớ tab (đã tải lại trang?). Đính kèm lại đúng trang rồi nhờ AI soạn lại câu này; hoặc cắt ảnh bằng tay.');
-    return;
-  }
+  const list = aiAnhSiblingIds(id);
+  await aiAnhShow(id, list);
+}
+
+async function aiAnhShow(id, list){
+  const r = aiAnhRowById(id);
+  if (!r) return;
   const h = r.hinh || {};
   aiAnhState = {
-    id, row: r, attId: r.anhAttId,
+    id, row: r, list, idx: Math.max(0, list.indexOf(id)), attId: r.anhAttId,
     page: Math.max(1, Number(h.trang) || 1),
     box: (h.khung || [0, 0, 1000, 1000]).map(n => Math.max(0, Math.min(1000, Math.round(Number(n)) || 0))),
-    pageCanvas: null, crop: null, busy: 'Đang đọc trang PDF...', err: '', pages: r.anhAttPages || 0
+    pageCanvas: null, crop: null, busy: '', err: '', pages: r.anhAttPages || 0, redo: false, drag: null
   };
+  if (!r.anhAttId || !aiAnhSources[r.anhAttId]){
+    aiAnhState.err = 'Phần PDF đã đính kèm lúc soạn câu này không còn trong bộ nhớ tab (đã tải lại trang?). Đính kèm lại đúng trang rồi nhờ AI soạn lại câu này.';
+    aiAnhRender();
+    return;
+  }
+  aiAnhState.busy = 'Đang đọc trang PDF...';
   aiAnhRender();
   await aiAnhLoadPage();
 }
 
+async function aiAnhGoto(delta){
+  const st = aiAnhState; if (!st || st.busy) return;
+  const i = st.idx + delta;
+  if (i < 0 || i >= st.list.length) return;
+  await aiAnhShow(st.list[i], st.list);
+}
+
+async function aiAnhRenderPage(attId, pageNo){
+  await aiAnhLoadPdfjs();
+  let doc = aiAnhDocs.get(attId);
+  if (!doc){
+    doc = await pdfjsLib.getDocument({ data: aiAnhB64ToBytes(aiAnhSources[attId]) }).promise;
+    aiAnhDocs.set(attId, doc);
+  }
+  if (pageNo < 1 || pageNo > doc.numPages) throw new Error(`Trang ${pageNo} không có — phần đính kèm này chỉ có ${doc.numPages} trang.`);
+  const page = await doc.getPage(pageNo);
+  const vp = page.getViewport({ scale: 2.5 });
+  const c = document.createElement('canvas');
+  c.width = Math.round(vp.width); c.height = Math.round(vp.height);
+  await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
+  return { canvas: c, pages: doc.numPages };
+}
+
 async function aiAnhLoadPage(){
   const st = aiAnhState; if (!st) return;
+  const idAtStart = st.id;
   st.err = ''; st.busy = 'Đang đọc trang PDF...'; aiAnhRender();
   try {
-    await aiAnhLoadPdfjs();
-    let doc = aiAnhDocs.get(st.attId);
-    if (!doc){
-      doc = await pdfjsLib.getDocument({ data: aiAnhB64ToBytes(aiAnhSources[st.attId]) }).promise;
-      aiAnhDocs.set(st.attId, doc);
-    }
-    st.pages = doc.numPages;
-    if (st.page < 1 || st.page > doc.numPages) throw new Error(`Trang ${st.page} không có — phần đính kèm này chỉ có ${doc.numPages} trang.`);
-    const page = await doc.getPage(st.page);
-    const vp = page.getViewport({ scale: 2.5 });
-    const c = document.createElement('canvas');
-    c.width = Math.round(vp.width); c.height = Math.round(vp.height);
-    await page.render({ canvasContext: c.getContext('2d'), viewport: vp }).promise;
-    st.pageCanvas = c;
+    const res = await aiAnhRenderPage(st.attId, st.page);
+    if (aiAnhState !== st || st.id !== idAtStart) return;   // đã chuyển sang ảnh khác
+    st.pages = res.pages;
+    st.pageCanvas = res.canvas;
   } catch(e){
     st.pageCanvas = null; st.err = e.message || String(e);
   }
@@ -146,22 +180,155 @@ async function aiAnhLoadPage(){
   aiAnhRender();
 }
 
-function aiAnhRecrop(){
-  const st = aiAnhState; if (!st) return;
-  st.crop = null;
-  if (!st.pageCanvas) return;
-  const [y0, x0, y1, x1] = st.box.map(n => Math.max(0, Math.min(1000, Number(n) || 0)));
-  if (!(y1 > y0 && x1 > x0)){ st.err = 'Khung không hợp lệ: ymax phải lớn hơn ymin, xmax phải lớn hơn xmin.'; return; }
-  const W = st.pageCanvas.width, H = st.pageCanvas.height, pad = 8;
+// Cắt vùng khung (thang 0-1000: ymin,xmin,ymax,xmax) từ canvas trang.
+function aiAnhCropCanvas(pageCanvas, box){
+  const [y0, x0, y1, x1] = box.map(n => Math.max(0, Math.min(1000, Number(n) || 0)));
+  if (!(y1 > y0 && x1 > x0)) throw new Error('Khung không hợp lệ: ymax phải lớn hơn ymin, xmax phải lớn hơn xmin.');
+  const W = pageCanvas.width, H = pageCanvas.height, pad = 8;
   const sx = Math.max(0, Math.floor(x0 / 1000 * W) - pad), sy = Math.max(0, Math.floor(y0 / 1000 * H) - pad);
   const ex = Math.min(W, Math.ceil(x1 / 1000 * W) + pad),  ey = Math.min(H, Math.ceil(y1 / 1000 * H) + pad);
   const c = document.createElement('canvas');
   c.width = ex - sx; c.height = ey - sy;
   const ctx = c.getContext('2d');
   ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height);
-  ctx.drawImage(st.pageCanvas, sx, sy, c.width, c.height, 0, 0, c.width, c.height);
-  st.crop = c;
+  ctx.drawImage(pageCanvas, sx, sy, c.width, c.height, 0, 0, c.width, c.height);
+  return c;
 }
+
+function aiAnhRecrop(){
+  const st = aiAnhState; if (!st) return;
+  st.crop = null;
+  if (!st.pageCanvas) return;
+  try { st.crop = aiAnhCropCanvas(st.pageCanvas, st.box); }
+  catch(e){ /* khung chưa hợp lệ: không có ảnh xem trước */ }
+}
+
+function aiAnhSetBox(i, v){
+  const st = aiAnhState; if (!st || aiAnhLocked(st)) return;
+  st.box[Number(i)] = Math.max(0, Math.min(1000, Math.round(Number(v)) || 0));
+  st.err = ''; aiAnhMarkEdited(st); aiAnhRecrop(); aiAnhRender();
+}
+async function aiAnhSetPage(v){
+  const st = aiAnhState; if (!st || aiAnhLocked(st)) return;
+  st.page = Math.max(1, Math.round(Number(v)) || 1);
+  aiAnhMarkEdited(st);
+  await aiAnhLoadPage();
+}
+
+function aiAnhClose(){ aiAnhState = null; aiAnhRender(); }
+
+// ----- vẽ -----
+const AI_ANH_HANDLES = ['nw','n','ne','e','se','s','sw','w'];
+function aiAnhHandlePos(box, k){   // trả [x,y] thang 0-1000 của tay nắm
+  const [y0, x0, y1, x1] = box, mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
+  return { nw:[x0,y0], n:[mx,y0], ne:[x1,y0], e:[x1,my], se:[x1,y1], s:[mx,y1], sw:[x0,y1], w:[x0,my] }[k];
+}
+function aiAnhPaintPage(){
+  const st = aiAnhState; if (!st || !st.disp || !st.dispBase) return;
+  const ctx = st.disp.getContext('2d');
+  ctx.drawImage(st.dispBase, 0, 0);
+  const [y0, x0, y1, x1] = st.box.map(Number);
+  if (x1 > x0 && y1 > y0){
+    const W = st.disp.width, H = st.disp.height;
+    ctx.fillStyle = 'rgba(229,57,53,.10)';
+    ctx.fillRect(x0 / 1000 * W, y0 / 1000 * H, (x1 - x0) / 1000 * W, (y1 - y0) / 1000 * H);
+    ctx.strokeStyle = '#e53935'; ctx.lineWidth = 2;
+    ctx.strokeRect(x0 / 1000 * W, y0 / 1000 * H, (x1 - x0) / 1000 * W, (y1 - y0) / 1000 * H);
+    AI_ANH_HANDLES.forEach(k => {
+      const [hx, hy] = aiAnhHandlePos([y0, x0, y1, x1], k);
+      ctx.fillStyle = '#fff'; ctx.strokeStyle = '#e53935'; ctx.lineWidth = 2;
+      ctx.fillRect(hx / 1000 * W - 5, hy / 1000 * H - 5, 10, 10);
+      ctx.strokeRect(hx / 1000 * W - 5, hy / 1000 * H - 5, 10, 10);
+    });
+  }
+}
+function aiAnhPaintCrop(){
+  const st = aiAnhState; const cb = document.getElementById('aiAnhCropBox'); if (!st || !cb) return;
+  cb.innerHTML = '';
+  if (!st.crop){ cb.innerHTML = '<i style="font-size:12px;color:#999;">(khung chưa hợp lệ)</i>'; return; }
+  const show = document.createElement('canvas');
+  const sc = Math.min(1, 400 / st.crop.width);
+  show.width = Math.round(st.crop.width * sc); show.height = Math.round(st.crop.height * sc);
+  show.getContext('2d').drawImage(st.crop, 0, 0, show.width, show.height);
+  show.style.maxWidth = '100%';
+  cb.appendChild(show);
+}
+function aiAnhSyncInputs(){
+  const st = aiAnhState; if (!st) return;
+  st.box.forEach((v, i) => { const el = document.getElementById('aiAnhIn' + i); if (el) el.value = v; });
+}
+
+// ----- khung đỏ: kéo để di chuyển, kéo tay nắm để to/nhỏ, kéo ra ngoài khung để vẽ khung mới -----
+function aiAnhPointer(e){
+  const st = aiAnhState; const rect = st.disp.getBoundingClientRect();
+  return {
+    x: Math.max(0, Math.min(1000, (e.clientX - rect.left) / rect.width * 1000)),
+    y: Math.max(0, Math.min(1000, (e.clientY - rect.top) / rect.height * 1000)),
+    rect
+  };
+}
+function aiAnhHit(e){   // 'nw'|...|'move'|'new'
+  const st = aiAnhState, p = aiAnhPointer(e), [y0, x0, y1, x1] = st.box;
+  const rx = 9 / p.rect.width * 1000, ry = 9 / p.rect.height * 1000;
+  for (const k of AI_ANH_HANDLES){
+    const [hx, hy] = aiAnhHandlePos(st.box, k);
+    if (Math.abs(p.x - hx) <= rx && Math.abs(p.y - hy) <= ry) return k;
+  }
+  if (x1 > x0 && y1 > y0 && p.x > x0 && p.x < x1 && p.y > y0 && p.y < y1) return 'move';
+  return 'new';
+}
+const AI_ANH_CURSOR = { nw:'nwse-resize', se:'nwse-resize', ne:'nesw-resize', sw:'nesw-resize', n:'ns-resize', s:'ns-resize', e:'ew-resize', w:'ew-resize', move:'move', new:'crosshair' };
+function aiAnhLocked(st){ return !!st.row.linkAnh && !st.redo; }   // ảnh đã lưu: khoá khung, tránh lưu trùng
+function aiAnhMarkEdited(st){ /* khung chỉ sửa được khi ảnh chưa lưu hoặc đã bấm 'cắt lại' */ }
+function aiAnhAttachDrag(disp){
+  disp.style.touchAction = 'none'; disp.style.cursor = 'crosshair';
+  const MIN = 12;
+  disp.addEventListener('pointerdown', e => {
+    const st = aiAnhState; if (!st || st.busy || aiAnhLocked(st)) return;
+    const p = aiAnhPointer(e), mode = aiAnhHit(e);
+    st.drag = { mode, x0: p.x, y0: p.y, moved: false, start: st.box.slice() };
+    try { disp.setPointerCapture(e.pointerId); } catch(_){}
+    e.preventDefault();
+  });
+  disp.addEventListener('pointermove', e => {
+    const st = aiAnhState; if (!st) return;
+    if (!st.drag){ disp.style.cursor = aiAnhLocked(st) ? 'not-allowed' : AI_ANH_CURSOR[aiAnhHit(e)]; return; }
+    const p = aiAnhPointer(e), d = st.drag, dx = p.x - d.x0, dy = p.y - d.y0;
+    if (Math.abs(dx) + Math.abs(dy) > 5) d.moved = true;
+    if (!d.moved) return;
+    let [y0, x0, y1, x1] = d.start;
+    if (d.mode === 'new'){
+      y0 = Math.min(d.y0, p.y); x0 = Math.min(d.x0, p.x); y1 = Math.max(d.y0, p.y); x1 = Math.max(d.x0, p.x);
+    } else if (d.mode === 'move'){
+      const w = x1 - x0, h = y1 - y0;
+      x0 = Math.max(0, Math.min(1000 - w, x0 + dx)); y0 = Math.max(0, Math.min(1000 - h, y0 + dy)); x1 = x0 + w; y1 = y0 + h;
+    } else {
+      if (d.mode.includes('w')) x0 = Math.max(0, Math.min(x1 - MIN, x0 + dx));
+      if (d.mode.includes('e')) x1 = Math.min(1000, Math.max(x0 + MIN, x1 + dx));
+      if (d.mode.includes('n')) y0 = Math.max(0, Math.min(y1 - MIN, y0 + dy));
+      if (d.mode.includes('s')) y1 = Math.min(1000, Math.max(y0 + MIN, y1 + dy));
+    }
+    st.box = [y0, x0, y1, x1].map(n => Math.round(n));
+    st.err = '';
+    aiAnhRecrop(); aiAnhPaintPage(); aiAnhPaintCrop(); aiAnhSyncInputs();
+  });
+  const end = () => {
+    const st = aiAnhState; if (!st || !st.drag) return;
+    const moved = st.drag.moved; st.drag = null;
+    if (moved){ aiAnhMarkEdited(st); aiAnhRender(); }
+  };
+  disp.addEventListener('pointerup', end);
+  disp.addEventListener('pointercancel', end);
+}
+
+// phím ← → để chuyển ảnh (không bắt khi đang gõ vào ô nhập)
+document.addEventListener('keydown', e => {
+  if (!aiAnhState || aiAnhState.busy) return;
+  const t = e.target && e.target.tagName;
+  if (t === 'INPUT' || t === 'TEXTAREA') return;
+  if (e.key === 'ArrowLeft'){ aiAnhGoto(-1); e.preventDefault(); }
+  else if (e.key === 'ArrowRight'){ aiAnhGoto(1); e.preventDefault(); }
+});
 
 function aiAnhRender(){
   const st = aiAnhState;
@@ -170,69 +337,65 @@ function aiAnhRender(){
   if (!modal){
     modal = document.createElement('div');
     modal.id = 'aiAnhModal';
-    modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9999;display:flex;align-items:center;justify-content:center;padding:12px;';
+    modal.style.cssText = 'position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:9999;display:flex;align-items:center;justify-content:center;padding:10px;';
     document.body.appendChild(modal);
   }
-  const inp = (k, label, v, mx) => `<label style="font-size:12px;">${label} <input type="number" min="0" max="${mx}" value="${v}" style="width:70px;" onchange="aiAnhSetBox('${k}', this.value)"></label>`;
+  const written = !!st.row.linkAnh && !st.redo;
+  const n = st.list.length;
+  const arrow = (dir, disabled) => `<button onclick="aiAnhGoto(${dir})" ${disabled ? 'disabled' : ''} title="${dir < 0 ? 'Ảnh trước (phím ←)' : 'Ảnh sau (phím →)'}" style="flex:none;width:46px;height:46px;border-radius:50%;border:1px solid #bbb;background:${disabled ? '#eee' : '#fff'};color:${disabled ? '#bbb' : '#222'};font-size:24px;line-height:1;cursor:${disabled ? 'default' : 'pointer'};box-shadow:0 1px 4px rgba(0,0,0,.2);">${dir < 0 ? '‹' : '›'}</button>`;
+  const inp = (k, label, v) => `<label style="font-size:12px;">${label} <input id="aiAnhIn${k}" type="number" min="0" max="1000" value="${v}" style="width:60px;" onchange="aiAnhSetBox('${k}', this.value)"></label>`;
   modal.innerHTML = `
-    <div style="background:var(--paper-raised,#fff);color:var(--ink,#222);border-radius:12px;max-width:880px;width:100%;max-height:94vh;overflow:auto;padding:16px;box-shadow:0 10px 40px rgba(0,0,0,.3);">
-      <div style="font-weight:700;margin-bottom:6px;">Ảnh cho câu: ${escapeHtml(st.row.bai || '')}</div>
-      <div style="font-size:13px;margin-bottom:8px;">${escapeHtml(st.row.cauHoi || '')}</div>
-      ${st.row.hinh && st.row.hinh.moTa ? `<div style="font-size:12px;color:var(--muted,#777);margin-bottom:8px;">AI mô tả hình: ${escapeHtml(st.row.hinh.moTa)} · nguồn: ${escapeHtml(st.row.anhAttLabel || '')}</div>` : ''}
-      ${st.err ? `<div class="err" style="color:#b00020;margin:6px 0;">${escapeHtml(st.err)}</div>` : ''}
-      ${st.busy ? `<div style="margin:6px 0;"><i>${escapeHtml(st.busy)}</i></div>` : ''}
-      <div style="display:flex;gap:14px;flex-wrap:wrap;">
-        <div style="flex:1;min-width:260px;"><div style="font-size:12px;color:var(--muted,#777);">Cả trang (khung đỏ = vùng AI chọn)</div><div id="aiAnhPageBox"></div></div>
-        <div style="flex:1;min-width:260px;"><div style="font-size:12px;color:var(--muted,#777);">Ảnh sẽ ghi vào Drive</div><div id="aiAnhCropBox" style="background:#fff;border:1px solid #ccc;min-height:60px;padding:4px;"></div></div>
+    <div style="background:var(--paper-raised,#fff);color:var(--ink,#222);border-radius:12px;max-width:1000px;width:100%;max-height:96vh;overflow:auto;box-shadow:0 10px 40px rgba(0,0,0,.3);display:flex;flex-direction:column;">
+      <div style="padding:12px 16px 0;">
+        <div style="display:flex;gap:8px;align-items:center;margin-bottom:4px;">
+          <b>Ảnh ${st.idx + 1}/${n}${st.row.linkAnh ? ' ✅' : ''}</b> <span style="color:var(--muted,#777);">· ${escapeHtml(st.row.bai || '')}</span>
+          <span style="flex:1;"></span>
+          <button class="btn small" onclick="aiAnhClose()">Đóng</button>
+        </div>
+        <div style="font-size:13px;margin-bottom:4px;">${escapeHtml(st.row.cauHoi || '')}</div>
+        ${st.row.hinh && st.row.hinh.moTa ? `<div style="font-size:12px;color:var(--muted,#777);">AI mô tả hình: ${escapeHtml(st.row.hinh.moTa)} · nguồn: ${escapeHtml(st.row.anhAttLabel || '')}</div>` : ''}
+        ${st.err ? `<div class="err" style="color:#b00020;margin:6px 0;">${escapeHtml(st.err)}</div>` : ''}
+        ${st.busy ? `<div style="margin:6px 0;"><i>${escapeHtml(st.busy)}</i></div>` : ''}
       </div>
-      <div style="display:flex;gap:10px;flex-wrap:wrap;margin:10px 0;align-items:center;">
-        <label style="font-size:12px;">Trang <input type="number" min="1" max="${st.pages || 99}" value="${st.page}" style="width:60px;" onchange="aiAnhSetPage(this.value)"> / ${st.pages || '?'}</label>
-        ${inp('0', 'ymin', st.box[0], 1000)}${inp('1', 'xmin', st.box[1], 1000)}${inp('2', 'ymax', st.box[2], 1000)}${inp('3', 'xmax', st.box[3], 1000)}
-        <span style="font-size:11px;color:var(--muted,#777);">(thang 0–1000; ymin/xmin = góc trên trái)</span>
+      <div style="display:flex;align-items:center;gap:10px;padding:8px 12px;">
+        ${arrow(-1, st.idx <= 0 || !!st.busy)}
+        <div style="flex:1;display:flex;gap:14px;flex-wrap:wrap;min-width:0;">
+          <div style="flex:1.3;min-width:260px;"><div style="font-size:12px;color:var(--muted,#777);margin-bottom:2px;">Cả trang — <b>kéo khung đỏ</b> để di chuyển · kéo <b>ô vuông ở góc/cạnh</b> để to nhỏ · kéo ra ngoài khung để vẽ khung mới</div><div id="aiAnhPageBox"></div></div>
+          <div style="flex:1;min-width:230px;"><div style="font-size:12px;color:var(--muted,#777);margin-bottom:2px;">Ảnh sẽ ghi vào Drive</div><div id="aiAnhCropBox" style="background:#fff;border:1px solid #ccc;min-height:60px;padding:4px;"></div></div>
+        </div>
+        ${arrow(1, st.idx >= n - 1 || !!st.busy)}
       </div>
-      <div style="font-size:12px;margin-bottom:8px;">Thư mục ghi ảnh: <b>${aiAnhFolder ? escapeHtml(aiAnhFolder.name) : '(chưa chọn — sẽ hỏi khi bấm Nhận)'}</b>
-        <button class="btn small" onclick="aiAnhPickFolder()">Chọn / đổi thư mục</button></div>
-      <div style="display:flex;gap:8px;flex-wrap:wrap;">
-        <button class="btn" onclick="aiAnhAccept()" ${(!st.crop || st.busy) ? 'disabled' : ''}>✅ Nhận ảnh này &amp; ghi vào Drive</button>
-        ${st.row.linkAnh ? `<button class="btn small" onclick="aiAnhRemoveLink()">Bỏ link ảnh của câu này</button>` : ''}
-        <button class="btn small" onclick="aiAnhClose()">Đóng</button>
+      <div style="display:flex;gap:10px;flex-wrap:wrap;padding:0 16px 8px;align-items:center;">
+        <label style="font-size:12px;">Trang <input type="number" min="1" max="${st.pages || 99}" value="${st.page}" style="width:52px;" onchange="aiAnhSetPage(this.value)"> / ${st.pages || '?'}</label>
+        ${inp(0, 'ymin', st.box[0])}${inp(1, 'xmin', st.box[1])}${inp(2, 'ymax', st.box[2])}${inp(3, 'xmax', st.box[3])}
       </div>
-      <div style="font-size:11.5px;color:var(--muted,#777);margin-top:8px;">Kiểm tra: ảnh có đủ nhãn a), b)..., có bị cắt cụt, và KHÔNG lộ đáp án. Câu hỏi vẫn phải đúng nghĩa khi người học nhìn ảnh này.</div>
+      <div style="position:sticky;bottom:0;background:var(--paper-raised,#fff);border-top:1px solid #ddd;padding:10px 16px;display:flex;gap:12px;flex-wrap:wrap;align-items:center;">
+        ${written
+          ? `<span>✅ Đã lưu 1 lần — <a href="${escapeHtml(st.row.linkAnh)}" target="_blank" rel="noopener">mở ảnh</a></span>
+             <a href="#" style="font-size:12px;" onclick="aiAnhUnlock();return false;">cắt lại ảnh này</a>
+             <a href="#" style="font-size:12px;" onclick="aiAnhRemoveLink();return false;">bỏ link</a>`
+          : `<button class="btn" style="font-size:15px;padding:8px 16px;" onclick="aiAnhAccept()" ${(!st.crop || st.busy) ? 'disabled' : ''}>💾 Lưu ảnh này vào Drive</button>
+             <span style="font-size:12px;color:var(--muted,#777);">${aiAnhFolder ? '📁 ' + escapeHtml(aiAnhFolder.name) + ' (đã nhớ — các ảnh sau không hỏi lại) · ' : 'Lần Lưu đầu tiên sẽ hỏi chọn thư mục 1 lần, rồi nhớ cho cả lô · '}mỗi ảnh lưu 1 lần, lưu xong nút này tự ẩn.
+               <a href="#" onclick="aiAnhPickFolder();return false;">${aiAnhFolder ? 'đổi thư mục' : 'chọn trước'}</a></span>`}
+      </div>
     </div>`;
-  const pb = document.getElementById('aiAnhPageBox'), cb = document.getElementById('aiAnhCropBox');
+  const pb = document.getElementById('aiAnhPageBox');
+  st.disp = null; st.dispBase = null;
   if (st.pageCanvas && pb){
+    const base = document.createElement('canvas');
+    const w = Math.min(520, st.pageCanvas.width), sc = w / st.pageCanvas.width;
+    base.width = w; base.height = Math.round(st.pageCanvas.height * sc);
+    base.getContext('2d').drawImage(st.pageCanvas, 0, 0, base.width, base.height);
     const disp = document.createElement('canvas');
-    const w = Math.min(420, st.pageCanvas.width), sc = w / st.pageCanvas.width;
-    disp.width = w; disp.height = Math.round(st.pageCanvas.height * sc);
-    const ctx = disp.getContext('2d');
-    ctx.drawImage(st.pageCanvas, 0, 0, disp.width, disp.height);
-    const [y0, x0, y1, x1] = st.box.map(Number);
-    ctx.strokeStyle = '#e53935'; ctx.lineWidth = 2;
-    ctx.strokeRect(x0 / 1000 * disp.width, y0 / 1000 * disp.height, (x1 - x0) / 1000 * disp.width, (y1 - y0) / 1000 * disp.height);
+    disp.width = base.width; disp.height = base.height;
     disp.style.cssText = 'max-width:100%;border:1px solid #ccc;';
+    st.disp = disp; st.dispBase = base;
+    aiAnhPaintPage();
+    aiAnhAttachDrag(disp);
     pb.appendChild(disp);
   }
-  if (st.crop && cb){
-    const show = document.createElement('canvas');
-    const sc = Math.min(1, 400 / st.crop.width);
-    show.width = Math.round(st.crop.width * sc); show.height = Math.round(st.crop.height * sc);
-    show.getContext('2d').drawImage(st.crop, 0, 0, show.width, show.height);
-    show.style.maxWidth = '100%';
-    cb.appendChild(show);
-  }
+  aiAnhPaintCrop();
 }
-
-function aiAnhSetBox(i, v){
-  const st = aiAnhState; if (!st) return;
-  st.box[Number(i)] = Math.max(0, Math.min(1000, Math.round(Number(v)) || 0));
-  st.err = ''; aiAnhRecrop(); aiAnhRender();
-}
-async function aiAnhSetPage(v){
-  const st = aiAnhState; if (!st) return;
-  st.page = Math.max(1, Math.round(Number(v)) || 1);
-  await aiAnhLoadPage();
-}
-function aiAnhClose(){ aiAnhState = null; aiAnhRender(); }
 
 async function aiAnhPickFolder(){
   const st = aiAnhState;
@@ -247,7 +410,7 @@ async function aiAnhPickFolder(){
 function aiAnhHash(s){
   let h = 5381; s = String(s || '');
   for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) >>> 0;
-  return h.toString(36).slice(0, 5);
+  return h.toString(36).slice(-5);
 }
 function aiAnhFileName(r){
   const code = String(r.bai || 'cau').replace(/^HK\d+-[A-Z0-9]+-/i, '');
@@ -256,34 +419,63 @@ function aiAnhFileName(r){
 }
 
 async function aiAnhAccept(){
-  const st = aiAnhState; if (!st || !st.crop) return;
+  const st = aiAnhState; if (!st || !st.crop || st.busy || aiAnhLocked(st)) return;
+  const row = st.row;
   st.err = ''; st.busy = 'Đang ghi ảnh vào Drive...'; aiAnhRender();
   try {
     if (!window.FOAuth || !FOAuth.getSession()) throw new Error('Phiên Google đã hết hạn hoặc chưa đăng nhập — đăng nhập ở thanh Drive phía trên rồi bấm lại.');
     if (!aiAnhFolder){
-      const f = await FOAuth.pickDriveFolder({ title: 'Chọn thư mục "Ảnh quiz"' });
-      if (!f){ st.busy = ''; aiAnhRender(); return; }
-      aiAnhFolder = f; try { localStorage.setItem(AI_ANH_FOLDER_KEY, JSON.stringify(f)); } catch(e){}
+      const f = await FOAuth.pickDriveFolder({ title: 'Chọn thư mục "Ảnh quiz" (chỉ hỏi 1 lần cho cả lô)' });
+      if (!f){ st.busy = ''; if (aiAnhState === st) aiAnhRender(); return; }   // huỷ chọn: chưa lưu gì
+      aiAnhFolder = f; try { localStorage.setItem(AI_ANH_FOLDER_KEY, JSON.stringify(f)); } catch(_){}
     }
     const blob = await new Promise(res => st.crop.toBlob(res, 'image/png'));
     if (!blob) throw new Error('Không tạo được file ảnh.');
-    const file = await FOAuth.uploadDriveFile(aiAnhFolder.id, aiAnhFileName(st.row), blob);
+    const file = await FOAuth.uploadDriveFile(aiAnhFolder.id, aiAnhFileName(row), blob);
     await FOAuth.shareAnyoneWithLink(file.id);
-    st.row.linkAnh = `https://drive.google.com/file/d/${file.id}/view`;
+    row.linkAnh = `https://drive.google.com/file/d/${file.id}/view`;
     aiSaveToStorage();
-    aiAnhState = null; aiAnhRender();
-    aiRenderSessionChat(aiGetCurrentSession());
+    st.busy = ''; st.redo = false;
+    if (aiAnhState === st) aiAnhRender();   // nút Nhận tự ẩn, hiện "Đã ghi"
+    try { aiRenderSessionChat(aiGetCurrentSession()); } catch(e){}
   } catch(e){
     st.busy = ''; st.err = e.message || String(e);
-    aiAnhRender();
+    if (/\b(403|404)\b|not found|không tìm thấy|permission|quyền/i.test(st.err)){
+      aiAnhFolder = null; try { localStorage.removeItem(AI_ANH_FOLDER_KEY); } catch(_){}
+      st.err += ' — Thư mục đã nhớ không dùng được, bấm Lưu lần nữa để chọn lại.';
+    }
+    if (aiAnhState === st) aiAnhRender();
   }
 }
+
+function aiAnhUnlock(){ const st = aiAnhState; if (!st) return; st.redo = true; aiAnhRender(); }
 
 function aiAnhRemoveLink(){
   const st = aiAnhState; if (!st) return;
   if (!confirm('Bỏ link ảnh khỏi câu này? (File ảnh đã ghi trong Drive vẫn còn, app không tự xoá.)')) return;
   delete st.row.linkAnh;
+  st.redo = false;
   aiSaveToStorage();
-  aiAnhState = null; aiAnhRender();
-  aiRenderSessionChat(aiGetCurrentSession());
+  aiAnhRender();
+  try { aiRenderSessionChat(aiGetCurrentSession()); } catch(e){}
 }
+
+// Thanh phía trên bảng câu hỏi: mở trình xem ảnh (bọc hàm vẽ bảng của chat.js, không cần sửa chat.js)
+function aiAnhBarHtml(rows){
+  const all = (rows || []).filter(r => r && (aiAnhHinhOk(r) || r.linkAnh));
+  if (!all.length) return '';
+  const done = all.filter(r => r.linkAnh).length;
+  const noPdf = all.filter(r => !r.linkAnh && !(r.anhAttId && aiAnhSources[r.anhAttId])).length;
+  const first = all.find(r => !r.linkAnh) || all[0];
+  return `<div style="margin:6px 0;padding:8px 10px;border:1px dashed var(--line,#bbb);border-radius:8px;font-size:13px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+    <span>🖼 ${all.length} câu có hình · đã ghi: ${done} · còn lại: ${all.length - done}${noPdf ? ` · <b style="color:#b00020;">${noPdf} câu mất PDF trong bộ nhớ (đã tải lại trang)</b>` : ''}</span>
+    <button class="btn" onclick="aiAnhOpen('${first.anhId}')">🖼 Cắt ảnh — xem từng ảnh</button>
+  </div>`;
+}
+(function(){
+  if (typeof aiRenderQuizTable !== 'function' || aiRenderQuizTable.__anhWrapped) return;
+  const orig = aiRenderQuizTable;
+  const wrapped = function(rows){ return aiAnhBarHtml(rows) + orig(rows); };
+  wrapped.__anhWrapped = true;
+  aiRenderQuizTable = wrapped;
+})();
