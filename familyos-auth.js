@@ -213,5 +213,78 @@
     return new TextDecoder('utf-8').decode(buf);
   }
 
-  window.FOAuth = { isConfigured, getSession, signIn, signOut, checkRole, pickDriveFile, downloadDriveFile, exportDriveFile, exportGoogleDocText, loadScript };
+  // ---------- Chọn THƯ MỤC Drive (để ghi ảnh minh hoạ quiz vào đó) ----------
+  // Với quyền drive.file, app chỉ ghi được vào thư mục người dùng tự bấm chọn ở đây (hoặc file app tự tạo).
+  async function pickDriveFolder(opts){
+    opts = opts || {};
+    const token = requireToken();
+    await loadScript('https://apis.google.com/js/api.js');
+    await new Promise((resolve, reject) => gapi.load('picker', { callback: resolve, onerror: () => reject(new Error('Không tải được Google Picker.')) }));
+    const P = google.picker;
+    const FOLDER = 'application/vnd.google-apps.folder';
+    const mine = new P.DocsView(P.ViewId.FOLDERS).setIncludeFolders(true).setSelectFolderEnabled(true).setMimeTypes(FOLDER).setParent('root');
+    mine.setLabel && mine.setLabel('Drive của tôi');
+    const search = new P.DocsView(P.ViewId.FOLDERS).setIncludeFolders(true).setSelectFolderEnabled(true).setMimeTypes(FOLDER);
+    search.setLabel && search.setLabel('Tìm theo tên');
+    const shared = new P.DocsView(P.ViewId.FOLDERS).setIncludeFolders(true).setSelectFolderEnabled(true).setMimeTypes(FOLDER).setOwnedByMe(false);
+    shared.setLabel && shared.setLabel('Được chia sẻ với tôi');
+    return new Promise(resolve => {
+      const picker = new P.PickerBuilder()
+        .setAppId(CONFIG.APP_ID)
+        .setDeveloperKey(CONFIG.PICKER_API_KEY)
+        .setOAuthToken(token)
+        .setLocale('vi')
+        .setTitle(opts.title || 'Chọn thư mục')
+        .addView(search)
+        .addView(mine)
+        .addView(shared)
+        .setCallback(data => {
+          if (data.action === P.Action.PICKED){ const d = data.docs[0]; resolve({ id: d.id, name: d.name }); }
+          else if (data.action === P.Action.CANCEL){ resolve(null); }
+        })
+        .build();
+      picker.setVisible(true);
+    });
+  }
+
+  async function driveErrorMessage(res){
+    let msg = 'HTTP ' + res.status;
+    try { const j = await res.json(); msg = (j.error && j.error.message) || msg; } catch(e){}
+    if (res.status === 401) msg = 'Phiên Google hết hạn — đăng nhập lại. (' + msg + ')';
+    if (res.status === 403 || res.status === 404) msg = 'Không ghi được vào thư mục này (chưa cấp quyền, hoặc thư mục không còn) — chọn lại thư mục. (' + msg + ')';
+    return msg;
+  }
+
+  // Tải 1 file (ảnh...) lên thư mục folderId. Trả { id, name }.
+  async function uploadDriveFile(folderId, name, blob){
+    const token = requireToken();
+    const boundary = 'fo' + Math.random().toString(36).slice(2) + Date.now().toString(36);
+    const meta = { name: name, parents: [folderId], mimeType: blob.type || 'application/octet-stream' };
+    const body = new Blob([
+      `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${boundary}\r\nContent-Type: ${meta.mimeType}\r\n\r\n`,
+      blob,
+      `\r\n--${boundary}--`
+    ]);
+    const res = await fetch('https://www.googleapis.com/upload/drive/v3/files?uploadType=multipart&supportsAllDrives=true&fields=id,name', {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'multipart/related; boundary=' + boundary },
+      body: body
+    });
+    if (!res.ok) throw new Error(await driveErrorMessage(res));
+    return res.json();
+  }
+
+  // Đặt file ở chế độ "bất kỳ ai có đường liên kết đều xem được" (cần để ảnh hiện trong app quiz của con).
+  async function shareAnyoneWithLink(fileId){
+    const token = requireToken();
+    const res = await fetch(`https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}/permissions?supportsAllDrives=true`, {
+      method: 'POST',
+      headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+      body: JSON.stringify({ role: 'reader', type: 'anyone', allowFileDiscovery: false })
+    });
+    if (!res.ok) throw new Error(await driveErrorMessage(res));
+    return true;
+  }
+
+  window.FOAuth = { isConfigured, getSession, signIn, signOut, checkRole, pickDriveFile, downloadDriveFile, exportDriveFile, exportGoogleDocText, loadScript, pickDriveFolder, uploadDriveFile, shareAnyoneWithLink };
 })();
