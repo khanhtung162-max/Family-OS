@@ -400,7 +400,12 @@ function aiPageSuggest(fileName){
   if (!aiPageTable.length || typeof aiCtx === 'undefined' || !aiCtx.codes.length) return null;
   const book = aiBookOf(fileName);
   if (!book) return null;
-  const rows = aiPageTable.filter(r => r.book === book && aiCtx.codes.includes(r.code));
+  // Lấy trang của CẢ BÀI (mọi mã bài cùng Bài với mã đang chọn), không chỉ các mã đã tick: lô nào của cùng Bài cũng ra cùng đoạn trang
+  // -> cùng file PDF -> app chỉ lưu 1 bản trên Drive. (Nếu không có aiBaiOf thì quay về cách cũ.)
+  const baiKey = (typeof aiLockKeyOf === 'function') ? aiLockKeyOf(aiCtx.codes[0]) : '';
+  const rows = baiKey
+    ? aiPageTable.filter(r => r.book === book && aiLockKeyOf(r.code) === baiKey)
+    : aiPageTable.filter(r => r.book === book && aiCtx.codes.includes(r.code));
   if (!rows.length) return null;
   const from = Math.min(...rows.map(r => r.from)), to = Math.max(...rows.map(r => r.to));
   const sorted = rows.slice().sort((a, b) => a.from - b.from);

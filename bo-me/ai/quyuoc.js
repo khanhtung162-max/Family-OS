@@ -36,6 +36,20 @@ function aiSkillsCodeCol(){
 // Chương của 1 mã bài: HK1-TO6-C1-B1.1 → C1 · HK1-AN6-U1-CL2 → U1 · HK1-NV6-B1-Đ1 → B1
 function aiChapterOf(code){ return String(code || '').split('-')[2] || ''; }
 
+// "Bài" của 1 mã bài (đơn vị khoá khi chọn mã bài) = phần mã tính đến đoạn B<số> hoặc U<số> đầu tiên, bỏ đuôi .số:
+//   HK1-TO6-C4-B20.3 → HK1-TO6-C4-B20 · HK1-TV4-C1-B1-Đ → HK1-TV4-C1-B1 · HK1-NV6-B1-Đ1 → HK1-NV6-B1 · HK1-AN6-U1-CL2 → HK1-AN6-U1
+// Mã không có đoạn B/U (mục lục ML, mã cấp chương C1, RV1, ONHK1, LTC...) → tự thành một nhóm riêng, không chọn chung với bài khác.
+function aiBaiOf(code){
+  const parts = String(code || '').split('-');
+  for (let i = 2; i < parts.length; i++){
+    if (/^[BU]\d+(\.\d+)?$/i.test(parts[i])) return parts.slice(0, i).concat(parts[i].replace(/\.\d+$/, '')).join('-');
+  }
+  return String(code || '');
+}
+
+// Khoá của 1 lô = Bài, một quy tắc chung cho MỌI môn (không có ngoại lệ theo môn).
+function aiLockKeyOf(code){ return aiBaiOf(code); }
+
 // Ô có chứa đúng mã bài (U1 khác U10, B1.1 khác B1.10)
 function aiCellHasCode(cell, code){
   const s = String(cell), c = String(code);
@@ -55,6 +69,11 @@ function aiCtxSetSubject(v){ aiCtx = { subject: v, chapter: '', codes: [] }; aiC
 function aiCtxSetChapter(v){ aiCtx.chapter = v; aiCtx.codes = []; aiCtxRender(); }
 function aiCtxToggle(code, on){
   const i = aiCtx.codes.indexOf(code);
+  aiCtx.warn = '';
+  if (on && i === -1 && aiCtx.codes.length && aiLockKeyOf(code) !== aiLockKeyOf(aiCtx.codes[0])){
+    aiCtx.warn = 'Một lô chỉ chọn các mã bài thuộc CÙNG 1 Bài (' + aiLockKeyOf(aiCtx.codes[0]) + '). Soạn xong lô này, bấm "Bỏ hết" rồi chọn Bài tiếp theo.';
+    aiCtxRender(); return;
+  }
   if (on && i === -1) aiCtx.codes.push(code);
   if (!on && i !== -1) aiCtx.codes.splice(i, 1);
   aiCtxRender();
@@ -65,9 +84,11 @@ function aiCtxMove(code, d){
   [aiCtx.codes[i], aiCtx.codes[j]] = [aiCtx.codes[j], aiCtx.codes[i]];
   aiCtxRender();
 }
-function aiCtxClear(){ aiCtx.codes = []; aiCtxRender(); }
-function aiCtxSelectAll(){
-  aiCtx.codes = LESSONS.filter(l => l["Subject"] === aiCtx.subject && l["Lesson code"] && aiChapterOf(l["Lesson code"]) === aiCtx.chapter).map(l => l["Lesson code"]);
+function aiCtxClear(){ aiCtx.codes = []; aiCtx.warn = ''; aiCtxRender(); }
+function aiCtxSelectAll(){      // chọn cả Bài (cùng Bài với mã đang chọn); không còn chọn cả chương
+  const key = aiCtx.codes.length ? aiLockKeyOf(aiCtx.codes[0]) : '';
+  if (!key) return;
+  aiCtx.codes = LESSONS.filter(l => l["Subject"] === aiCtx.subject && l["Lesson code"] && aiLockKeyOf(l["Lesson code"]) === key).map(l => l["Lesson code"]);
   aiCtxRender();
 }
 
@@ -88,11 +109,12 @@ function aiCtxRender(){
         <option value="">— Môn —</option>
         ${subjects.map(s => `<option ${s===aiCtx.subject?'selected':''}>${escapeHtml(s)}</option>`).join('')}
       </select>
-      ${aiCtx.codes.length ? `<button class="btn small" onclick="aiCtxClear()">Bỏ hết</button>` : ''}
+      ${aiCtx.codes.length ? `<button class="btn small" onclick="aiCtxClear()">Bỏ hết</button> <button class="btn small" onclick="aiCtxSelectAll()" title="Chọn mọi mã bài của Bài đang chọn">Chọn cả ${escapeHtml(aiLockKeyOf(aiCtx.codes[0]).split('-').slice(2).join('-'))}</button>` : ''}
+      ${aiCtx.warn ? `<span style="color:#b00020;font-size:12px;">${escapeHtml(aiCtx.warn)}</span>` : ''}
     </div>
     ${aiCtx.subject ? `<div class="row" style="align-items:flex-start;">
       <div id="aiCtxList" style="display:flex;flex-direction:column;gap:2px;max-height:200px;overflow-y:auto;border:1px solid var(--line);border-radius:6px;padding:6px 8px;background:var(--paper-raised);">
-        ${lessons.map(l => { const c = l["Lesson code"]; return `<label style="white-space:nowrap;"><input type="checkbox" ${aiCtx.codes.includes(c)?'checked':''} onchange="aiCtxToggle(this.dataset.c, this.checked)" data-c="${escapeHtml(c)}"> ${escapeHtml(c + ' — ' + (l["Lesson name"]||''))}</label>`; }).join('')}
+        ${lessons.map(l => { const c = l["Lesson code"]; const locked = aiCtx.codes.length && aiLockKeyOf(c) !== aiLockKeyOf(aiCtx.codes[0]); return `<label style="white-space:nowrap;${locked ? 'opacity:.4;' : ''}"><input type="checkbox" ${aiCtx.codes.includes(c)?'checked':''} ${(aiCtx.codes.length && aiLockKeyOf(c) !== aiLockKeyOf(aiCtx.codes[0])) ? 'disabled' : ''} onchange="aiCtxToggle(this.dataset.c, this.checked)" data-c="${escapeHtml(c)}"> ${escapeHtml(c + ' — ' + (l["Lesson name"]||''))}</label>`; }).join('')}
       </div>
       ${aiCtx.codes.length ? `<div style="display:flex;flex-direction:column;gap:3px;">
         <div class="who">Thứ tự gửi (↑ ↓ để đổi):</div>
