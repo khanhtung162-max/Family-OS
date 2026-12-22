@@ -70,6 +70,7 @@ function aiAnhPromptNote(){
 
 // Gọi sau khi AI trả lời: gắn mã cho từng câu, nhớ PDF nguồn của hình (theo số thứ tự "tep" AI báo).
 function aiAnhPrepareRows(rows, pdfs){
+  try { aiAnhNoteSources(rows, pdfs); } catch(e){ console.warn('[ảnh quiz] không ghi nhận được file nguồn:', e); }
   (rows || []).forEach((r, i) => {
     if (!r.anhId) r.anhId = 'a' + Date.now().toString(36) + i;
     // AI trả 4 trường phẳng hinhTep/hinhTrang/hinhKhung/hinhMoTa (schema phẳng, tránh lỗi 503) -> gom lại thành r.hinh
@@ -93,6 +94,19 @@ function aiAnhPrepareRows(rows, pdfs){
       }
     }
   });
+}
+
+// Mọi PDF đính kèm của lượt soạn = file nguồn để duyệt lần 2 (kể cả câu không có hình)
+function aiAnhNoteSources(rows, pdfs){
+  const list = [];
+  (pdfs || []).forEach(att => {
+    if (!att || !att.base64) return;
+    if (!att.anhKey) att.anhKey = 'p' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7) + '_' + att.id;
+    aiAnhSources[att.anhKey] = att.base64; aiAnhOffsets[att.anhKey] = aiAnhOffsets[att.anhKey] || 0;
+    if (!att.anhSaved){ att.anhSaved = true; aiAnhIdbPut(att.anhKey, att.base64, 0).then(ok => { if (!ok) att.anhSaved = false; }); }
+    list.push({ key: att.anhKey, label: att.label || ('PDF ' + att.id) });
+  });
+  (rows || []).forEach(r => { r.nguonPdf = list.map(x => ({ key: x.key, label: x.label })); });
 }
 
 function aiAnhHinhOk(r){
@@ -274,7 +288,7 @@ async function aiAnhSetPage(v){
   await aiAnhLoadPage();
 }
 
-function aiAnhClose(){ aiAnhState = null; aiAnhRender(); }
+function aiAnhClose(){ aiAnhState = null; aiAnhRender(); try { aiAnhLogFlush(); } catch(e){} }
 
 // ----- vẽ -----
 const AI_ANH_HANDLES = ['nw','n','ne','e','se','s','sw','w'];
@@ -415,6 +429,7 @@ function aiAnhRender(){
         <div style="font-size:13px;margin-bottom:4px;">${escapeHtml(st.row.cauHoi || '')}</div>
         ${st.row.hinh && st.row.hinh.moTa ? `<div style="font-size:12px;color:var(--muted,#777);">AI mô tả hình: ${escapeHtml(st.row.hinh.moTa)} · nguồn: ${escapeHtml(st.row.anhAttLabel || '')}</div>` : ''}
         ${st.err ? `<div class="err" style="color:#b00020;margin:6px 0;">${escapeHtml(st.err)}</div>` : ''}
+        ${st.logWarn ? `<div style="margin:6px 0;color:#b26a00;font-size:12px;">${escapeHtml(st.logWarn)}</div>` : ''}
         ${st.busy ? `<div style="margin:6px 0;"><i>${escapeHtml(st.busy)}</i> <a href="#" onclick="aiAnhAbortBusy();return false;" style="font-size:12px;">dừng chờ</a></div>` : ''}
       </div>
       <div style="display:flex;align-items:center;gap:10px;padding:8px 12px;">
@@ -487,6 +502,84 @@ function aiAnhFileName(r){
   return (slug || 'cau') + '_' + aiAnhHash(r.cauHoi) + '.png';
 }
 
+
+// ---------- Lưu KHÔNG ghi đè + nhật ký nối dài ----------
+// Quy tắc: mỗi lần lưu tạo file MỚI; trùng tên thì thêm hậu tố giờ, bản cũ giữ nguyên (người kiểm duyệt báo file nào xoá sau).
+// Nhật ký: mỗi lần lưu tạo thêm 1 file _lich_su_anh_<giờ>.csv = toàn bộ dòng cũ + 1 dòng mới (file cũ giữ nguyên). Chỉ cần giữ 1–2 file mới nhất.
+let aiAnhLogChain = Promise.resolve();
+function aiAnhStamp(){
+  const d = new Date(), p = n => String(n).padStart(2, '0');
+  return d.getFullYear() + p(d.getMonth() + 1) + p(d.getDate()) + '-' + p(d.getHours()) + p(d.getMinutes()) + p(d.getSeconds());
+}
+async function aiAnhSha(blob){
+  const buf = await blob.arrayBuffer();
+  const h = await crypto.subtle.digest('SHA-256', buf);
+  return [...new Uint8Array(h)].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+async function aiAnhUploadNew(folderId, name, blob){
+  // 1) Chống trùng theo NỘI DUNG: đã có file cùng mã băm trong thư mục thì dùng lại, không tải lên nữa
+  let sha = '';
+  try { sha = await aiAnhSha(blob); } catch(e){ console.warn('[ảnh quiz] không tính được mã băm:', e); }
+  if (sha){
+    try {
+      const same = await FOAuth.listDriveFolder(folderId, { sha, max: 1 });
+      if (same.length) return { file: { id: same[0].id }, name: same[0].name, dupIds: [], reused: true };
+    } catch(e){ console.warn('[ảnh quiz] không kiểm được trùng nội dung:', e && e.message || e); }
+  }
+  // 2) Trùng TÊN nhưng khác nội dung: không ghi đè, thêm hậu tố giờ
+  let dup = [];
+  try { dup = await FOAuth.listDriveFolder(folderId, { nameEquals: name, max: 5 }); } catch(e){ console.warn('[ảnh quiz] không kiểm được trùng tên:', e && e.message || e); }
+  let finalName = name;
+  if (dup.length){ const i = name.lastIndexOf('.'); finalName = (i > 0 ? name.slice(0, i) : name) + '_' + aiAnhStamp() + (i > 0 ? name.slice(i) : ''); }
+  const file = await FOAuth.uploadDriveFile(folderId, finalName, blob, sha ? { sha } : null);
+  return { file, name: finalName, dupIds: dup.map(d => d.id), reused: false };
+}
+function aiAnhDupNote(up){ return up.reused ? 'DÙNG LẠI file cũ (cùng nội dung)' : up.dupIds.join(' '); }
+const AI_LOG_HEAD = ['Thời gian', 'Loại', 'Mã bài', 'Câu hỏi (đầu)', 'Tên file', 'File ID', 'Link', 'Trang trong đoạn PDF', 'Khung ymin,xmin,ymax,xmax', 'Trùng tên - ID bản cũ', 'Tài khoản'];
+function aiAnhCsvCell(v){ v = String(v == null ? '' : v); if (/^[=+\-@\t]/.test(v)) v = "'" + v;   // chặn công thức khi mở bằng Excel/Sheets
+  return /[",\r\n]/.test(v) ? '"' + v.replace(/"/g, '""') + '"' : v; }
+// Nhật ký được GOM: mỗi lần lưu chỉ thêm dòng vào hàng chờ (lưu cả trong trình duyệt); hàng chờ được ghi thành MỘT file khi
+// bạn bấm Đóng hộp ảnh, sau 30 giây không thao tác, hoặc bấm "ghi ngay". Đóng tab đột ngột thì lần mở sau ghi bù.
+const AI_LOGQ_KEY = 'familyos_ai_logq';
+let aiAnhLogTimer = null;
+function aiAnhLogQ(){ try { return JSON.parse(localStorage.getItem(AI_LOGQ_KEY) || '[]'); } catch(e){ return []; } }
+function aiAnhLogQSet(q){ try { localStorage.setItem(AI_LOGQ_KEY, JSON.stringify(q)); } catch(e){} }
+function aiAnhLogAppend(folderId, cells){
+  const q = aiAnhLogQ(); q.push({ uid: Date.now().toString(36) + Math.random().toString(36).slice(2, 6), who: aiAnhWho(), folderId, cells }); aiAnhLogQSet(q);
+  clearTimeout(aiAnhLogTimer); aiAnhLogTimer = setTimeout(() => { aiAnhLogFlush(); }, 30000);
+  return Promise.resolve();
+}
+function aiAnhLogFlush(){
+  clearTimeout(aiAnhLogTimer);
+  const job = aiAnhLogChain.then(async () => {
+    if (!window.FOAuth || !FOAuth.getSession()) return;      // chưa đăng nhập: giữ hàng chờ, ghi bù lần sau
+    const me = aiAnhWho();
+    const mine = aiAnhLogQ().filter(it => !it.who || it.who === me);   // chỉ ghi mục của tài khoản đang đăng nhập (thư mục của tài khoản khác sẽ lỗi quyền)
+    if (!mine.length) return;
+    const byFolder = new Map();
+    mine.forEach(it => { if (!byFolder.has(it.folderId)) byFolder.set(it.folderId, []); byFolder.get(it.folderId).push(it); });
+    for (const [folderId, items] of byFolder){
+      let text = '';
+      const prev = await FOAuth.listDriveFolder(folderId, { prop: { key: 'kind', value: 'log' }, newestFirst: true, max: 1 });
+      if (prev.length){
+        const buf = await FOAuth.downloadDriveFile(prev[0].id);
+        text = new TextDecoder('utf-8').decode(buf).replace(/^\uFEFF/, '').replace(/\s+$/, '');
+      }
+      if (!text) text = AI_LOG_HEAD.map(aiAnhCsvCell).join(',');
+      items.forEach(it => { text += '\r\n' + it.cells.map(aiAnhCsvCell).join(','); });
+      const blob = new Blob(['\uFEFF' + text + '\r\n'], { type: 'text/csv' });
+      await FOAuth.uploadDriveFile(folderId, '_lich_su_anh_' + aiAnhStamp() + '.csv', blob, { kind: 'log' });
+      // Gỡ khỏi hàng chờ đúng những mục vừa ghi (đọc lại hàng chờ hiện tại: các mục thêm vào trong lúc đang ghi vẫn còn)
+      const done = new Set(items.map(it => it.uid));
+      aiAnhLogQSet(aiAnhLogQ().filter(it => !done.has(it.uid)));
+    }
+  });
+  aiAnhLogChain = job.catch(() => {});
+  job.catch(e => { console.warn('[ảnh quiz] chưa ghi được nhật ký (còn trong hàng chờ):', e); aiNguonErr = 'Chưa ghi được nhật ký (' + (e.message || e) + ') — giữ trong hàng chờ, sẽ ghi bù.'; aiAnhRefreshBars(); });
+  return job;
+}
+function aiAnhWho(){ try { const s = FOAuth.getSession(); return (s && (s.email || s.user || '')) || ''; } catch(e){ return ''; } }
+
 async function aiAnhAccept(){
   const st = aiAnhState; if (!st || !st.crop || st.busy || aiAnhLocked(st)) return;
   const row = st.row, abort0 = st.abort || 0;
@@ -503,10 +596,15 @@ async function aiAnhAccept(){
     }
     const blob = await new Promise(res => st.crop.toBlob(res, 'image/png'));
     if (!blob) throw new Error('Không tạo được file ảnh.');
-    const file = await FOAuth.uploadDriveFile(aiAnhFolder.id, aiAnhFileName(row), blob);
+    const up = await aiAnhUploadNew(aiAnhFolder.id, aiAnhFileName(row), blob);
+    const file = up.file;
     await FOAuth.shareAnyoneWithLink(file.id);
     row.linkAnh = `https://drive.google.com/file/d/${file.id}/view`;
     aiSaveToStorage();
+    try {
+      await aiAnhLogAppend(aiAnhFolder.id, [new Date().toLocaleString('vi-VN'), 'ảnh', row.bai || '', String(row.cauHoi || '').replace(/\s+/g, ' ').slice(0, 60),
+        up.name, file.id, row.linkAnh, st.page, st.box.join(','), aiAnhDupNote(up), aiAnhWho()]);
+    } catch(le){ console.warn('[ảnh quiz] ảnh đã lưu nhưng chưa ghi được nhật ký:', le); st.logWarn = 'Ảnh đã lưu, nhưng chưa ghi được nhật ký: ' + (le.message || le); }
     st.busy = ''; st.redo = false;
     if (aiAnhState === st) aiAnhRender();   // nút Nhận tự ẩn, hiện "Đã ghi"
     try { aiRenderSessionChat(aiGetCurrentSession()); } catch(e){}
@@ -533,15 +631,96 @@ function aiAnhRemoveLink(){
 }
 
 // Thanh phía trên bảng câu hỏi: mở trình xem ảnh (bọc hàm vẽ bảng của chat.js, không cần sửa chat.js)
+const AI_NGUON_FOLDER_KEY = 'familyos_ai_nguon_folder';
+let aiNguonFolder = null; try { aiNguonFolder = JSON.parse(localStorage.getItem(AI_NGUON_FOLDER_KEY) || 'null'); } catch(_){}
+let aiNguonBusy = '';
+
+function aiAnhNguonList(rows){      // các file nguồn khác nhau của lô + đã lưu chưa
+  const m = new Map();
+  (rows || []).forEach(r => (r && r.nguonPdf || []).forEach(x => { if (!m.has(x.key)) m.set(x.key, { key: x.key, label: x.label, rows: [] }); m.get(x.key).rows.push(r); }));
+  return [...m.values()].map(x => ({ ...x, link: (x.rows.find(r => r.nguonLinks && r.nguonLinks[x.key]) || { nguonLinks: {} }).nguonLinks[x.key] || '' }));
+}
+function aiAnhNguonName(item){
+  // Công thức tên: NGUON_<Bài, ví dụ HK1-TO6-C4-B20>_<tên sách> - trang <từ> - <đến>.pdf  (mỗi lô chỉ có 1 Bài nên tên luôn xác định)
+  const bais = [...new Set(item.rows.map(r => (typeof aiBaiOf === 'function' ? aiBaiOf(r.bai) : String(r.bai || ''))).filter(Boolean))];
+  const code = (bais.length === 1 ? bais[0] : (bais.slice(0, 2).join('+') || 'lo'));
+  const lab = String(item.label || 'nguon').replace(/\.pdf/ig, '').replace(/\s*[—–]\s*/g, ' - ').replace(/[^\p{L}\p{N} ._-]+/gu, ' ').replace(/\s+/g, ' ').trim();
+  return ('NGUON_' + code + '_' + lab).slice(0, 120) + '.pdf';
+}
+function aiAnhB64ToBlob(b64){
+  const bin = atob(b64), u8 = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) u8[i] = bin.charCodeAt(i);
+  return new Blob([u8], { type: 'application/pdf' });
+}
+async function aiAnhSaveSources(){
+  if (aiNguonBusy) return;
+  const session = aiGetCurrentSession(); if (!session) return;
+  const rows = []; session.turns.forEach(t => (t.rows || []).forEach(r => rows.push(r)));
+  const todo = aiAnhNguonList(rows).filter(x => !x.link);
+  if (!todo.length) return;
+  aiNguonErr = ''; aiNguonBusy = 'Đang chuẩn bị...'; aiAnhRefreshBars();
+  try {
+    if (!window.FOAuth || !FOAuth.getSession()) throw new Error('Phiên Google đã hết hạn hoặc chưa đăng nhập — đăng nhập ở thanh Drive phía trên rồi bấm lại.');
+    if (!aiNguonFolder){
+      aiNguonBusy = 'Đang chờ bạn chọn thư mục trong cửa sổ Google...'; aiAnhRefreshBars();
+      const f = await FOAuth.pickDriveFolder({ title: 'Chọn thư mục lưu FILE NGUỒN đã cắt (chỉ hỏi 1 lần)' });
+      if (!f){ aiNguonBusy = ''; aiAnhRefreshBars(); return; }
+      aiNguonFolder = f; try { localStorage.setItem(AI_NGUON_FOLDER_KEY, JSON.stringify(f)); } catch(_){}
+    }
+    for (const x of todo){
+      aiNguonBusy = 'Đang ghi: ' + aiAnhNguonName(x); aiAnhRefreshBars();
+      if (!(await aiAnhEnsureSource(x.key))) throw new Error('Không còn bản PDF "' + x.label + '" trong trình duyệt (lô soạn trước khi app biết lưu PDF).');
+      const up = await aiAnhUploadNew(aiNguonFolder.id, aiAnhNguonName(x), aiAnhB64ToBlob(aiAnhSources[x.key]));
+      const file = up.file;
+      const url = 'https://drive.google.com/file/d/' + file.id + '/view';   // KHÔNG chia sẻ công khai: sách có bản quyền, chỉ chủ Drive xem
+      x.rows.forEach(r => { r.nguonLinks = r.nguonLinks || {}; r.nguonLinks[x.key] = url; });
+      aiSaveToStorage();
+      try {
+        await aiAnhLogAppend(aiNguonFolder.id, [new Date().toLocaleString('vi-VN'), 'nguồn', [...new Set(x.rows.map(r => r.bai).filter(Boolean))].join(' + '), x.label,
+          up.name, file.id, url, '', '', aiAnhDupNote(up), aiAnhWho()]);
+      } catch(le){ console.warn('[ảnh quiz] file nguồn đã lưu nhưng chưa ghi được nhật ký:', le); aiNguonErr = 'File nguồn đã lưu, nhưng chưa ghi được nhật ký: ' + (le.message || le); }
+    }
+    aiNguonBusy = '';
+    try { aiAnhLogFlush(); } catch(_){}
+  } catch(e){
+    aiNguonBusy = '';
+    const m = e.message || String(e);
+    if (/\b(403|404)\b|not found|permission|quyền/i.test(m)){ aiNguonFolder = null; try { localStorage.removeItem(AI_NGUON_FOLDER_KEY); } catch(_){} }
+    aiNguonErr = m;
+  }
+  aiAnhRefreshBars();
+}
+let aiNguonErr = '';
+function aiAnhRefreshBars(){ try { aiRenderSessionChat(aiGetCurrentSession()); } catch(e){} }
+function aiAnhNguonResetFolder(){ aiNguonFolder = null; try { localStorage.removeItem(AI_NGUON_FOLDER_KEY); } catch(_){} aiAnhRefreshBars(); }
+
 function aiAnhBarHtml(rows){
+  const box = 'margin:6px 0;padding:8px 10px;border:1px dashed var(--line,#bbb);border-radius:8px;font-size:13px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;';
+  let html = '';
   const all = (rows || []).filter(r => r && (aiAnhHinhOk(r) || r.linkAnh));
-  if (!all.length) return '';
-  const done = all.filter(r => r.linkAnh).length;
-  const first = all.find(r => !r.linkAnh) || all[0];
-  return `<div style="margin:6px 0;padding:8px 10px;border:1px dashed var(--line,#bbb);border-radius:8px;font-size:13px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;">
+  if (all.length){
+    const done = all.filter(r => r.linkAnh).length;
+    const first = all.find(r => !r.linkAnh) || all[0];
+    html += `<div style="${box}">
     <span>🖼 ${all.length} câu có hình · đã ghi: ${done} · còn lại: ${all.length - done}</span>
     <button class="btn" onclick="aiAnhOpen('${first.anhId}')">🖼 Cắt ảnh — xem từng ảnh</button>
   </div>`;
+  }
+  const pend = aiAnhLogQ().length;
+  if (pend) html += `<div style="${box}"><span>📝 ${pend} dòng nhật ký chờ ghi lên Drive</span><a href="#" onclick="aiAnhLogFlush();return false;" style="font-size:12px;">ghi ngay</a></div>`;
+  const src = aiAnhNguonList(rows);
+  if (src.length){
+    const left = src.filter(x => !x.link);
+    html += `<div style="${box}">
+    <span>📎 File nguồn đã cắt (để duyệt lần 2): ${src.length - left.length}/${src.length} đã lưu Drive</span>
+    ${left.length ? `<button class="btn" ${aiNguonBusy ? 'disabled' : ''} onclick="aiAnhSaveSources()">📎 Lưu ${left.length} file nguồn lên Drive</button>
+      <a href="#" onclick="aiAnhNguonResetFolder();return false;" style="font-size:12px;">${aiNguonFolder ? 'đổi thư mục' : ''}</a>` : '<span>✅ xong</span>'}
+    ${src.filter(x => x.link).map(x => `<a href="${x.link}" target="_blank" rel="noopener" style="font-size:12px;">${escapeHtml(x.label)}</a>`).join(' · ')}
+    ${aiNguonBusy ? `<i>${escapeHtml(aiNguonBusy)}</i>` : ''}
+    ${aiNguonErr ? `<span style="color:#b00020;">${escapeHtml(aiNguonErr)}</span>` : ''}
+  </div>`;
+  }
+  return html;
 }
 (function(){
   if (typeof aiRenderQuizTable !== 'function' || aiRenderQuizTable.__anhWrapped) return;
@@ -550,3 +729,6 @@ function aiAnhBarHtml(rows){
   wrapped.__anhWrapped = true;
   aiRenderQuizTable = wrapped;
 })();
+
+// Ghi bù nhật ký còn trong hàng chờ từ lần dùng trước (ví dụ đóng tab đột ngột)
+setTimeout(() => { try { if (aiAnhLogQ().length && window.FOAuth && FOAuth.getSession && FOAuth.getSession()) aiAnhLogFlush(); } catch(e){} }, 8000);
