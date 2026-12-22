@@ -256,10 +256,11 @@
   }
 
   // Tải 1 file (ảnh...) lên thư mục folderId. Trả { id, name }.
-  async function uploadDriveFile(folderId, name, blob){
+  async function uploadDriveFile(folderId, name, blob, props){
     const token = requireToken();
     const boundary = 'fo' + Math.random().toString(36).slice(2) + Date.now().toString(36);
     const meta = { name: name, parents: [folderId], mimeType: blob.type || 'application/octet-stream' };
+    if (props) meta.appProperties = props;   // vd { sha: '...' } để chống trùng theo nội dung
     const body = new Blob([
       `--${boundary}\r\nContent-Type: application/json; charset=UTF-8\r\n\r\n${JSON.stringify(meta)}\r\n--${boundary}\r\nContent-Type: ${meta.mimeType}\r\n\r\n`,
       blob,
@@ -274,6 +275,24 @@
     return res.json();
   }
 
+  // Liệt kê file TRONG một thư mục (chỉ thấy file do chính app tạo / thư mục bạn đã chọn — quyền drive.file).
+  // opts: { sha, prop:{key,value}, nameEquals, namePrefix, newestFirst, max }
+  async function listDriveFolder(folderId, opts){
+    const token = requireToken(); opts = opts || {};
+    const esc = v => String(v).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+    let q = `'${esc(folderId)}' in parents and trashed=false`;
+    if (opts.sha) q += ` and appProperties has { key='sha' and value='${esc(opts.sha)}' }`;
+    if (opts.prop) q += ` and appProperties has { key='${esc(opts.prop.key)}' and value='${esc(opts.prop.value)}' }`;
+    if (opts.nameEquals) q += ` and name='${esc(opts.nameEquals)}'`;
+    else if (opts.namePrefix) q += ` and name contains '${esc(opts.namePrefix)}'`;
+    const url = 'https://www.googleapis.com/drive/v3/files?supportsAllDrives=true&includeItemsFromAllDrives=true&pageSize=' + (opts.max || 100)
+      + '&orderBy=' + encodeURIComponent(opts.newestFirst ? 'createdTime desc' : 'createdTime') + '&fields=files(id,name,createdTime,size,appProperties)&q=' + encodeURIComponent(q);
+    const res = await fetch(url, { headers: { Authorization: 'Bearer ' + token } });
+    if (!res.ok) throw new Error(await driveErrorMessage(res));
+    const j = await res.json();
+    return j.files || [];
+  }
+
   // Đặt file ở chế độ "bất kỳ ai có đường liên kết đều xem được" (cần để ảnh hiện trong app quiz của con).
   async function shareAnyoneWithLink(fileId){
     const token = requireToken();
@@ -286,5 +305,5 @@
     return true;
   }
 
-  window.FOAuth = { isConfigured, getSession, signIn, signOut, checkRole, pickDriveFile, downloadDriveFile, exportDriveFile, exportGoogleDocText, loadScript, pickDriveFolder, uploadDriveFile, shareAnyoneWithLink };
+  window.FOAuth = { isConfigured, getSession, signIn, signOut, checkRole, pickDriveFile, downloadDriveFile, exportDriveFile, exportGoogleDocText, loadScript, pickDriveFolder, uploadDriveFile, listDriveFolder, shareAnyoneWithLink };
 })();
