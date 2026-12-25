@@ -177,7 +177,7 @@
   <!-- ============ MÀN 2: NHẬP EMAIL ============ -->
   <div id="screenAuthEmail" class="screen">
     <div class="header">
-      <button class="back-btn" onclick="authEmailBack()">←</button>
+      <button class="back-btn" onclick="showScreen('screenPickNha')">←</button>
     </div>
     <div class="picker-title" style="margin-top:6px;">Bạn là người nhà <span id="authNhaLabel"></span> và có email là...?</div>
     <div class="auth-wrap">
@@ -218,7 +218,7 @@
     <div class="section-label">Hôm nay học môn gì?</div>
     <div class="subjects" id="subjectGrid"></div>
     <button class="back-btn" style="margin-top:14px;" onclick="openTKB()">📅 Thời khóa biểu của mình</button>
-    <button class="back-btn" onclick="openParentAI(false)" style="font-size:15px;">🤖 Bố mẹ: soạn quiz</button>
+    <button class="back-btn ai-jump" onclick="openAIAssistant(false)" style="display:none;font-size:15px;">🤖 Soạn quiz</button>
     <button class="back-btn" onclick="logout()">← Đăng xuất</button>
   </div>
 
@@ -234,7 +234,7 @@
     <div class="header">
       <button class="back-btn" onclick="showScreen('screenLessons')">←</button>
       <div class="greet" id="lessonTitle" style="font-size:16px; flex:1;">Bài học</div>
-      <button class="back-btn" id="aiJumpBtn" onclick="openParentAI(true)" title="Dành cho bố mẹ: soạn quiz cho bài này" style="font-size:13px;">🤖 Bố mẹ</button>
+      <button class="back-btn ai-jump" onclick="openAIAssistant(true)" title="Soạn quiz cho bài này" style="display:none;font-size:13px;">🤖 Soạn quiz</button>
     </div>
     <div id="quizArea"></div>
     <button class="mark-done-btn" id="markDoneBtn">✅ Đánh dấu đã học xong</button>
@@ -367,6 +367,20 @@ async function loadAll() {
   }
 }
 
+// Nút 🤖 "Soạn quiz": CHỈ hiện cho con có tên trong AI_KIDS (so sánh không phân biệt hoa/thường); bấm là nhảy thẳng sang
+// trang Bố mẹ, chỉ mở tab Trợ lý AI (không có tab khác), không hỏi email. withLesson=true: mang theo bài đang xem.
+const AI_KIDS = ['susu'];
+function updateAIJumpButtons() {
+  const ok = !!(currentKid && AI_KIDS.includes(String(currentKid.ten || '').trim().toLowerCase()));
+  document.querySelectorAll('.ai-jump').forEach(b => { b.style.display = ok ? '' : 'none'; });
+}
+function openAIAssistant(withLesson) {
+  if (!currentNha || !currentKid) return;
+  const code = (withLesson && currentLesson) ? currentLesson['Lesson code'] : '';
+  window.location.href = 'bo-me.html?nha=' + encodeURIComponent(currentNha) + '&vaiTro=Con&ten=' + encodeURIComponent(currentKid.ten)
+    + '&only=assistant' + (code ? '&lesson=' + encodeURIComponent(code) : '');
+}
+
 function showScreen(id) {
   document.querySelectorAll('.screen').forEach(s => s.classList.remove('active'));
   document.getElementById(id).classList.add('active');
@@ -379,32 +393,7 @@ const KID_EMAIL_BY_NHA = {
   'Ngọc Anh':   'tungluongvnav114@gmail.com'
 };
 
-// Nút 🤖 trên màn quiz của con: yêu cầu email bố/mẹ rồi nhảy sang trang Bố mẹ, chỉ mở tab Trợ lý AI (không có tab khác)
-let pendingAI = null;
-function openParentAI(withLesson) {   // withLesson=true: từ màn quiz, mang theo mã bài đang xem; false: từ màn chọn môn
-  if (!currentNha) return;
-  const cur = document.querySelector('.screen.active');
-  pendingAI = { code: (withLesson && currentLesson) ? currentLesson['Lesson code'] : '', back: cur ? cur.id : 'screenSubjects' };
-  document.getElementById('authNhaLabel').textContent = currentNha;
-  document.getElementById('authEmailInput').value = '';
-  document.getElementById('authEmailError').textContent = '';
-  document.getElementById('kidEmailSuggestBtn').style.display = 'none';
-  showScreen('screenAuthEmail');
-}
-function authEmailBack() {
-  if (pendingAI) {
-    const back = pendingAI.back || 'screenSubjects';
-    pendingAI = null;
-    document.getElementById('kidEmailSuggestBtn').style.display = '';
-    showScreen(back);
-  } else {
-    showScreen('screenPickNha');
-  }
-}
-
 function selectNha(nha) {
-  pendingAI = null;
-  document.getElementById('kidEmailSuggestBtn').style.display = '';
   currentNha = nha;
   document.getElementById('authNhaLabel').textContent = nha;
   document.getElementById('authEmailInput').value = '';
@@ -441,15 +430,6 @@ function submitEmail() {
       btn.textContent = 'Tiếp tục';
       if (!res.success) {
         errEl.textContent = 'Email này không đúng với Gia đình đã chọn. Kiểm tra lại nhé.';
-        return;
-      }
-      if (pendingAI) {   // đến từ nút 🤖 ở màn quiz: chỉ bố/mẹ được vào, và chỉ mở tab Trợ lý AI
-        if (res.vaiTro === 'Bố' || res.vaiTro === 'Mẹ') {
-          const code = pendingAI.code; pendingAI = null;
-          window.location.href = 'bo-me.html?nha=' + encodeURIComponent(currentNha) + '&vaiTro=' + encodeURIComponent(res.vaiTro) + '&ten=' + encodeURIComponent(res.ten) + '&only=assistant' + (code ? '&lesson=' + encodeURIComponent(code) : '');
-        } else {
-          errEl.textContent = 'Chỉ email của bố/mẹ mới mở được phần soạn quiz.';
-        }
         return;
       }
       if (res.vaiTro === 'Bố' || res.vaiTro === 'Mẹ') {
@@ -634,6 +614,7 @@ function computeStreak(tenCon) {
 function selectKid(kid) {
   currentKid = kid; // { ten, grade, icon, mau }
   document.getElementById('greetName').textContent = 'Chào ' + kid.ten;
+  updateAIJumpButtons();
   document.getElementById('streakCount').textContent = computeStreak(kid.ten);
 
   // Trạng thái "đã học" tính theo DÒNG GẦN NHẤT của mỗi mã bài (không phải chỉ cần tồn tại 1 dòng)
