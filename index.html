@@ -218,6 +218,7 @@
     <div class="section-label">Hôm nay học môn gì?</div>
     <div class="subjects" id="subjectGrid"></div>
     <button class="back-btn" style="margin-top:14px;" onclick="openTKB()">📅 Thời khóa biểu của mình</button>
+    <button class="back-btn" onclick="openParentAI(false)" style="font-size:15px;">🤖 Bố mẹ: soạn quiz</button>
     <button class="back-btn" onclick="logout()">← Đăng xuất</button>
   </div>
 
@@ -233,7 +234,7 @@
     <div class="header">
       <button class="back-btn" onclick="showScreen('screenLessons')">←</button>
       <div class="greet" id="lessonTitle" style="font-size:16px; flex:1;">Bài học</div>
-      <button class="back-btn" id="aiJumpBtn" onclick="openParentAI()" title="Dành cho bố mẹ: soạn quiz cho bài này" style="font-size:13px;">🤖 Bố mẹ</button>
+      <button class="back-btn" id="aiJumpBtn" onclick="openParentAI(true)" title="Dành cho bố mẹ: soạn quiz cho bài này" style="font-size:13px;">🤖 Bố mẹ</button>
     </div>
     <div id="quizArea"></div>
     <button class="mark-done-btn" id="markDoneBtn">✅ Đánh dấu đã học xong</button>
@@ -380,9 +381,10 @@ const KID_EMAIL_BY_NHA = {
 
 // Nút 🤖 trên màn quiz của con: yêu cầu email bố/mẹ rồi nhảy sang trang Bố mẹ, chỉ mở tab Trợ lý AI (không có tab khác)
 let pendingAI = null;
-function openParentAI() {
-  if (!currentNha || !currentLesson) return;
-  pendingAI = { code: currentLesson['Lesson code'] };
+function openParentAI(withLesson) {   // withLesson=true: từ màn quiz, mang theo mã bài đang xem; false: từ màn chọn môn
+  if (!currentNha) return;
+  const cur = document.querySelector('.screen.active');
+  pendingAI = { code: (withLesson && currentLesson) ? currentLesson['Lesson code'] : '', back: cur ? cur.id : 'screenSubjects' };
   document.getElementById('authNhaLabel').textContent = currentNha;
   document.getElementById('authEmailInput').value = '';
   document.getElementById('authEmailError').textContent = '';
@@ -391,9 +393,10 @@ function openParentAI() {
 }
 function authEmailBack() {
   if (pendingAI) {
+    const back = pendingAI.back || 'screenSubjects';
     pendingAI = null;
     document.getElementById('kidEmailSuggestBtn').style.display = '';
-    showScreen('screenQuiz');
+    showScreen(back);
   } else {
     showScreen('screenPickNha');
   }
@@ -443,7 +446,7 @@ function submitEmail() {
       if (pendingAI) {   // đến từ nút 🤖 ở màn quiz: chỉ bố/mẹ được vào, và chỉ mở tab Trợ lý AI
         if (res.vaiTro === 'Bố' || res.vaiTro === 'Mẹ') {
           const code = pendingAI.code; pendingAI = null;
-          window.location.href = 'bo-me.html?nha=' + encodeURIComponent(currentNha) + '&vaiTro=' + encodeURIComponent(res.vaiTro) + '&ten=' + encodeURIComponent(res.ten) + '&only=assistant&lesson=' + encodeURIComponent(code);
+          window.location.href = 'bo-me.html?nha=' + encodeURIComponent(currentNha) + '&vaiTro=' + encodeURIComponent(res.vaiTro) + '&ten=' + encodeURIComponent(res.ten) + '&only=assistant' + (code ? '&lesson=' + encodeURIComponent(code) : '');
         } else {
           errEl.textContent = 'Chỉ email của bố/mẹ mới mở được phần soạn quiz.';
         }
