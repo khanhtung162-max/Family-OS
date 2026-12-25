@@ -5,8 +5,19 @@
 // Ghi chú: PDF nguồn chỉ nằm trong bộ nhớ tab (không lưu localStorage). Tải lại trang thì mất -> phải đính kèm lại trang rồi soạn lại câu cần hình.
 // Cần: familyos-auth.js (FOAuth.pickDriveFolder / uploadDriveFile / shareAnyoneWithLink), thư viện pdf.js (tự nạp từ CDN khi cần).
 
-const AI_ANH_FOLDER_KEY = 'familyos_ai_anh_folder';
-let aiAnhFolder = (function(){ try { return JSON.parse(localStorage.getItem(AI_ANH_FOLDER_KEY) || 'null'); } catch(e){ return null; } })();
+// Thư mục lưu được nhớ THEO MÔN-LỚP (đoạn thứ 2 của mã bài: HK1-TO6-... → TO6, HK1-AN6-... → AN6): mỗi môn hỏi 1 lần,
+// soạn môn nào tự ghi đúng thư mục của môn đó, không thể ghi nhầm sang môn khác vì quên đổi.
+const AI_ANH_FOLDERS_KEY = 'familyos_ai_anh_folders';      // { "TO6": {id,name}, "AN6": {...} }
+const AI_NGUON_FOLDERS_KEY = 'familyos_ai_nguon_folders';
+function aiAnhSubjOf(code){ return String(code || '').split('-')[1] || '_'; }
+function aiAnhFmap(key){ try { return JSON.parse(localStorage.getItem(key) || '{}') || {}; } catch(e){ return {}; } }
+function aiAnhFget(key, subj){ return aiAnhFmap(key)[subj] || null; }
+function aiAnhFset(key, subj, f){ const m = aiAnhFmap(key); if (f) m[subj] = f; else delete m[subj]; try { localStorage.setItem(key, JSON.stringify(m)); } catch(e){} }
+function aiAnhFolderLabel(row){
+  const sj = aiAnhSubjOf(row && row.bai), f = aiAnhFget(AI_ANH_FOLDERS_KEY, sj);
+  return f ? '📁 Ảnh <b>' + escapeHtml(sj) + '</b> ghi vào: <b>' + escapeHtml(f.name) + '</b>'
+           : '⚠ Chưa chọn thư mục ảnh cho <b>' + escapeHtml(sj) + '</b> — bấm Lưu sẽ hỏi (chỉ 1 lần cho ' + escapeHtml(sj) + ')';
+}
 const aiAnhSources = {};          // id file đính kèm -> base64 PDF (chỉ trong bộ nhớ tab)
 const aiAnhOffsets = {};          // id file đính kèm -> số trang cần cộng thêm khi đọc trang từ file đã chọn lại
 const aiAnhDocs = new Map();      // id file đính kèm -> tài liệu pdf.js đã mở
@@ -450,8 +461,8 @@ function aiAnhRender(){
              <a href="#" style="font-size:12px;" onclick="aiAnhUnlock();return false;">cắt lại ảnh này</a>
              <a href="#" style="font-size:12px;" onclick="aiAnhRemoveLink();return false;">bỏ link</a>`
           : `<button class="btn" style="font-size:15px;padding:8px 16px;" onclick="aiAnhAccept()" ${(!st.crop || st.busy) ? 'disabled' : ''}>💾 Lưu ảnh này vào Drive</button>
-             <span style="font-size:12px;color:var(--muted,#777);">${aiAnhFolder ? '📁 ' + escapeHtml(aiAnhFolder.name) + ' (đã nhớ — các ảnh sau không hỏi lại) · ' : 'Lần Lưu đầu tiên sẽ hỏi chọn thư mục 1 lần, rồi nhớ cho cả lô · '}mỗi ảnh lưu 1 lần, lưu xong nút này tự ẩn.
-               <a href="#" onclick="aiAnhPickFolder();return false;">${aiAnhFolder ? 'đổi thư mục' : 'chọn trước'}</a></span>`}
+             <span style="font-size:12px;color:var(--muted,#777);">${aiAnhFolderLabel(st.row)} · mỗi ảnh lưu 1 lần, lưu xong nút này tự ẩn.
+               <a href="#" onclick="aiAnhPickFolder();return false;">${aiAnhFget(AI_ANH_FOLDERS_KEY, aiAnhSubjOf(st.row.bai)) ? 'đổi thư mục' : 'chọn trước'}</a></span>`}
       </div>
     </div>`;
   const pb = document.getElementById('aiAnhPageBox');
@@ -475,9 +486,9 @@ function aiAnhRender(){
 
 // Hộp chọn thư mục của Google (z-index ~1202) nằm dưới hộp ảnh (9999) nên bị che mất: hạ hộp ảnh xuống 1000 trong lúc chọn.
 let aiAnhPicking = false;
-async function aiAnhPickFolderVisible(){
+async function aiAnhPickFolderVisible(subj){
   aiAnhPicking = true; aiAnhRender();
-  try { return await FOAuth.pickDriveFolder({ title: 'Chọn thư mục "Ảnh quiz" (chỉ hỏi 1 lần cho cả lô)' }); }
+  try { return await FOAuth.pickDriveFolder({ title: 'Chọn thư mục lưu ẢNH của ' + subj + ' (chỉ hỏi 1 lần cho ' + subj + ')' }); }
   finally { aiAnhPicking = false; aiAnhRender(); }
 }
 
@@ -485,8 +496,9 @@ async function aiAnhPickFolder(){
   const st = aiAnhState;
   try {
     if (!window.FOAuth || !FOAuth.getSession()) throw new Error('Cần đăng nhập Google ở thanh Drive phía trên trước.');
-    const f = await aiAnhPickFolderVisible();
-    if (f){ aiAnhFolder = f; try { localStorage.setItem(AI_ANH_FOLDER_KEY, JSON.stringify(f)); } catch(e){} }
+    const sj = aiAnhSubjOf(st && st.row && st.row.bai);
+    const f = await aiAnhPickFolderVisible(sj);
+    if (f) aiAnhFset(AI_ANH_FOLDERS_KEY, sj, f);
   } catch(e){ if (st) st.err = e.message || String(e); }
   aiAnhRender();
 }
@@ -586,23 +598,25 @@ async function aiAnhAccept(){
   st.err = ''; st.busy = 'Đang ghi ảnh vào Drive...'; aiAnhRender();
   try {
     if (!window.FOAuth || !FOAuth.getSession()) throw new Error('Phiên Google đã hết hạn hoặc chưa đăng nhập — đăng nhập ở thanh Drive phía trên rồi bấm lại.');
-    if (!aiAnhFolder){
+    const subj = aiAnhSubjOf(row.bai);
+    let folder = aiAnhFget(AI_ANH_FOLDERS_KEY, subj);
+    if (!folder){
       st.busy = 'Đang chờ bạn chọn thư mục trong cửa sổ Google...'; aiAnhRender();
-      const f = await aiAnhPickFolderVisible();
+      const f = await aiAnhPickFolderVisible(subj);
       if (!f){ st.busy = ''; if (aiAnhState === st) aiAnhRender(); return; }
       if ((st.abort || 0) !== abort0) return;   // bạn đã bấm 'dừng chờ'
       st.busy = 'Đang ghi ảnh vào Drive...';   // huỷ chọn: chưa lưu gì
-      aiAnhFolder = f; try { localStorage.setItem(AI_ANH_FOLDER_KEY, JSON.stringify(f)); } catch(_){}
+      folder = f; aiAnhFset(AI_ANH_FOLDERS_KEY, subj, f);
     }
     const blob = await new Promise(res => st.crop.toBlob(res, 'image/png'));
     if (!blob) throw new Error('Không tạo được file ảnh.');
-    const up = await aiAnhUploadNew(aiAnhFolder.id, aiAnhFileName(row), blob);
+    const up = await aiAnhUploadNew(folder.id, aiAnhFileName(row), blob);
     const file = up.file;
     await FOAuth.shareAnyoneWithLink(file.id);
     row.linkAnh = `https://drive.google.com/file/d/${file.id}/view`;
     aiSaveToStorage();
     try {
-      await aiAnhLogAppend(aiAnhFolder.id, [new Date().toLocaleString('vi-VN'), 'ảnh', row.bai || '', String(row.cauHoi || '').replace(/\s+/g, ' ').slice(0, 60),
+      await aiAnhLogAppend(folder.id, [new Date().toLocaleString('vi-VN'), 'ảnh', row.bai || '', String(row.cauHoi || '').replace(/\s+/g, ' ').slice(0, 60),
         up.name, file.id, row.linkAnh, st.page, st.box.join(','), aiAnhDupNote(up), aiAnhWho()]);
     } catch(le){ console.warn('[ảnh quiz] ảnh đã lưu nhưng chưa ghi được nhật ký:', le); st.logWarn = 'Ảnh đã lưu, nhưng chưa ghi được nhật ký: ' + (le.message || le); }
     st.busy = ''; st.redo = false;
@@ -611,7 +625,7 @@ async function aiAnhAccept(){
   } catch(e){
     st.busy = ''; st.err = e.message || String(e);
     if (/\b(403|404)\b|not found|không tìm thấy|permission|quyền/i.test(st.err)){
-      aiAnhFolder = null; try { localStorage.removeItem(AI_ANH_FOLDER_KEY); } catch(_){}
+      aiAnhFset(AI_ANH_FOLDERS_KEY, aiAnhSubjOf(row.bai), null);
       st.err += ' — Thư mục đã nhớ không dùng được, bấm Lưu lần nữa để chọn lại.';
     }
     if (aiAnhState === st) aiAnhRender();
@@ -631,8 +645,6 @@ function aiAnhRemoveLink(){
 }
 
 // Thanh phía trên bảng câu hỏi: mở trình xem ảnh (bọc hàm vẽ bảng của chat.js, không cần sửa chat.js)
-const AI_NGUON_FOLDER_KEY = 'familyos_ai_nguon_folder';
-let aiNguonFolder = null; try { aiNguonFolder = JSON.parse(localStorage.getItem(AI_NGUON_FOLDER_KEY) || 'null'); } catch(_){}
 let aiNguonBusy = '';
 
 function aiAnhNguonList(rows){      // các file nguồn khác nhau của lô + đã lưu chưa
@@ -661,22 +673,24 @@ async function aiAnhSaveSources(){
   aiNguonErr = ''; aiNguonBusy = 'Đang chuẩn bị...'; aiAnhRefreshBars();
   try {
     if (!window.FOAuth || !FOAuth.getSession()) throw new Error('Phiên Google đã hết hạn hoặc chưa đăng nhập — đăng nhập ở thanh Drive phía trên rồi bấm lại.');
-    if (!aiNguonFolder){
-      aiNguonBusy = 'Đang chờ bạn chọn thư mục trong cửa sổ Google...'; aiAnhRefreshBars();
-      const f = await FOAuth.pickDriveFolder({ title: 'Chọn thư mục lưu FILE NGUỒN đã cắt (chỉ hỏi 1 lần)' });
-      if (!f){ aiNguonBusy = ''; aiAnhRefreshBars(); return; }
-      aiNguonFolder = f; try { localStorage.setItem(AI_NGUON_FOLDER_KEY, JSON.stringify(f)); } catch(_){}
-    }
     for (const x of todo){
+      const sj = aiAnhSubjOf(x.rows[0] && x.rows[0].bai);
+      let nf = aiAnhFget(AI_NGUON_FOLDERS_KEY, sj);
+      if (!nf){
+        aiNguonBusy = 'Đang chờ bạn chọn thư mục cho ' + sj + ' trong cửa sổ Google...'; aiAnhRefreshBars();
+        const f = await FOAuth.pickDriveFolder({ title: 'Chọn thư mục lưu FILE NGUỒN đã cắt của ' + sj + ' (chỉ hỏi 1 lần cho ' + sj + ')' });
+        if (!f){ aiNguonBusy = ''; aiAnhRefreshBars(); return; }
+        nf = f; aiAnhFset(AI_NGUON_FOLDERS_KEY, sj, f);
+      }
       aiNguonBusy = 'Đang ghi: ' + aiAnhNguonName(x); aiAnhRefreshBars();
       if (!(await aiAnhEnsureSource(x.key))) throw new Error('Không còn bản PDF "' + x.label + '" trong trình duyệt (lô soạn trước khi app biết lưu PDF).');
-      const up = await aiAnhUploadNew(aiNguonFolder.id, aiAnhNguonName(x), aiAnhB64ToBlob(aiAnhSources[x.key]));
+      const up = await aiAnhUploadNew(nf.id, aiAnhNguonName(x), aiAnhB64ToBlob(aiAnhSources[x.key]));
       const file = up.file;
       const url = 'https://drive.google.com/file/d/' + file.id + '/view';   // KHÔNG chia sẻ công khai: sách có bản quyền, chỉ chủ Drive xem
       x.rows.forEach(r => { r.nguonLinks = r.nguonLinks || {}; r.nguonLinks[x.key] = url; });
       aiSaveToStorage();
       try {
-        await aiAnhLogAppend(aiNguonFolder.id, [new Date().toLocaleString('vi-VN'), 'nguồn', [...new Set(x.rows.map(r => r.bai).filter(Boolean))].join(' + '), x.label,
+        await aiAnhLogAppend(nf.id, [new Date().toLocaleString('vi-VN'), 'nguồn', [...new Set(x.rows.map(r => r.bai).filter(Boolean))].join(' + '), x.label,
           up.name, file.id, url, '', '', aiAnhDupNote(up), aiAnhWho()]);
       } catch(le){ console.warn('[ảnh quiz] file nguồn đã lưu nhưng chưa ghi được nhật ký:', le); aiNguonErr = 'File nguồn đã lưu, nhưng chưa ghi được nhật ký: ' + (le.message || le); }
     }
@@ -685,14 +699,14 @@ async function aiAnhSaveSources(){
   } catch(e){
     aiNguonBusy = '';
     const m = e.message || String(e);
-    if (/\b(403|404)\b|not found|permission|quyền/i.test(m)){ aiNguonFolder = null; try { localStorage.removeItem(AI_NGUON_FOLDER_KEY); } catch(_){} }
-    aiNguonErr = m;
+    if (/\b(403|404)\b|not found|permission|quyền/i.test(m)){ (todo || []).forEach(x => aiAnhFset(AI_NGUON_FOLDERS_KEY, aiAnhSubjOf(x.rows[0] && x.rows[0].bai), null)); aiNguonErr = m + ' — thư mục đã nhớ không dùng được, bấm Lưu lần nữa để chọn lại.'; }
+    else aiNguonErr = m;
   }
   aiAnhRefreshBars();
 }
 let aiNguonErr = '';
 function aiAnhRefreshBars(){ try { aiRenderSessionChat(aiGetCurrentSession()); } catch(e){} }
-function aiAnhNguonResetFolder(){ aiNguonFolder = null; try { localStorage.removeItem(AI_NGUON_FOLDER_KEY); } catch(_){} aiAnhRefreshBars(); }
+function aiAnhNguonResetFolder(sj){ aiAnhFset(AI_NGUON_FOLDERS_KEY, sj, null); aiAnhRefreshBars(); }
 
 function aiAnhBarHtml(rows){
   const box = 'margin:6px 0;padding:8px 10px;border:1px dashed var(--line,#bbb);border-radius:8px;font-size:13px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;';
@@ -711,10 +725,11 @@ function aiAnhBarHtml(rows){
   const src = aiAnhNguonList(rows);
   if (src.length){
     const left = src.filter(x => !x.link);
+    const subjs = [...new Set(left.map(x => aiAnhSubjOf(x.rows[0] && x.rows[0].bai)))];
     html += `<div style="${box}">
     <span>📎 File nguồn đã cắt (để duyệt lần 2): ${src.length - left.length}/${src.length} đã lưu Drive</span>
     ${left.length ? `<button class="btn" ${aiNguonBusy ? 'disabled' : ''} onclick="aiAnhSaveSources()">📎 Lưu ${left.length} file nguồn lên Drive</button>
-      <a href="#" onclick="aiAnhNguonResetFolder();return false;" style="font-size:12px;">${aiNguonFolder ? 'đổi thư mục' : ''}</a>` : '<span>✅ xong</span>'}
+      ${subjs.map(sj => { const f = aiAnhFget(AI_NGUON_FOLDERS_KEY, sj); return f ? `<span style="font-size:12px;">📁 <b>${escapeHtml(sj)}</b> → ${escapeHtml(f.name)} <a href="#" onclick="aiAnhNguonResetFolder('${escapeHtml(sj)}');return false;">đổi</a></span>` : `<span style="font-size:12px;">⚠ <b>${escapeHtml(sj)}</b>: chưa chọn thư mục — bấm Lưu sẽ hỏi (1 lần)</span>`; }).join(' ')}` : '<span>✅ xong</span>'}
     ${src.filter(x => x.link).map(x => `<a href="${x.link}" target="_blank" rel="noopener" style="font-size:12px;">${escapeHtml(x.label)}</a>`).join(' · ')}
     ${aiNguonBusy ? `<i>${escapeHtml(aiNguonBusy)}</i>` : ''}
     ${aiNguonErr ? `<span style="color:#b00020;">${escapeHtml(aiNguonErr)}</span>` : ''}
