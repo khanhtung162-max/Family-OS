@@ -177,7 +177,7 @@
   <!-- ============ MÀN 2: NHẬP EMAIL ============ -->
   <div id="screenAuthEmail" class="screen">
     <div class="header">
-      <button class="back-btn" onclick="showScreen('screenPickNha')">←</button>
+      <button class="back-btn" onclick="authEmailBack()">←</button>
     </div>
     <div class="picker-title" style="margin-top:6px;">Bạn là người nhà <span id="authNhaLabel"></span> và có email là...?</div>
     <div class="auth-wrap">
@@ -233,6 +233,7 @@
     <div class="header">
       <button class="back-btn" onclick="showScreen('screenLessons')">←</button>
       <div class="greet" id="lessonTitle" style="font-size:16px; flex:1;">Bài học</div>
+      <button class="back-btn" id="aiJumpBtn" onclick="openParentAI()" title="Dành cho bố mẹ: soạn quiz cho bài này" style="font-size:13px;">🤖 Bố mẹ</button>
     </div>
     <div id="quizArea"></div>
     <button class="mark-done-btn" id="markDoneBtn">✅ Đánh dấu đã học xong</button>
@@ -377,7 +378,30 @@ const KID_EMAIL_BY_NHA = {
   'Ngọc Anh':   'tungluongvnav114@gmail.com'
 };
 
+// Nút 🤖 trên màn quiz của con: yêu cầu email bố/mẹ rồi nhảy sang trang Bố mẹ, chỉ mở tab Trợ lý AI (không có tab khác)
+let pendingAI = null;
+function openParentAI() {
+  if (!currentNha || !currentLesson) return;
+  pendingAI = { code: currentLesson['Lesson code'] };
+  document.getElementById('authNhaLabel').textContent = currentNha;
+  document.getElementById('authEmailInput').value = '';
+  document.getElementById('authEmailError').textContent = '';
+  document.getElementById('kidEmailSuggestBtn').style.display = 'none';
+  showScreen('screenAuthEmail');
+}
+function authEmailBack() {
+  if (pendingAI) {
+    pendingAI = null;
+    document.getElementById('kidEmailSuggestBtn').style.display = '';
+    showScreen('screenQuiz');
+  } else {
+    showScreen('screenPickNha');
+  }
+}
+
 function selectNha(nha) {
+  pendingAI = null;
+  document.getElementById('kidEmailSuggestBtn').style.display = '';
   currentNha = nha;
   document.getElementById('authNhaLabel').textContent = nha;
   document.getElementById('authEmailInput').value = '';
@@ -414,6 +438,15 @@ function submitEmail() {
       btn.textContent = 'Tiếp tục';
       if (!res.success) {
         errEl.textContent = 'Email này không đúng với Gia đình đã chọn. Kiểm tra lại nhé.';
+        return;
+      }
+      if (pendingAI) {   // đến từ nút 🤖 ở màn quiz: chỉ bố/mẹ được vào, và chỉ mở tab Trợ lý AI
+        if (res.vaiTro === 'Bố' || res.vaiTro === 'Mẹ') {
+          const code = pendingAI.code; pendingAI = null;
+          window.location.href = 'bo-me.html?nha=' + encodeURIComponent(currentNha) + '&vaiTro=' + encodeURIComponent(res.vaiTro) + '&ten=' + encodeURIComponent(res.ten) + '&only=assistant&lesson=' + encodeURIComponent(code);
+        } else {
+          errEl.textContent = 'Chỉ email của bố/mẹ mới mở được phần soạn quiz.';
+        }
         return;
       }
       if (res.vaiTro === 'Bố' || res.vaiTro === 'Mẹ') {
