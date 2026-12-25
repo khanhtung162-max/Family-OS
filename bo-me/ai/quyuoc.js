@@ -65,6 +65,15 @@ function aiCellHasCode(cell, code){
   return false;
 }
 
+// Nhảy từ màn quiz của con sang Trợ lý AI (?lesson=<mã bài>): chọn sẵn môn và mã bài đó
+function aiCtxFromUrl(){
+  const code = new URLSearchParams(window.location.search).get('lesson');
+  if (!code) return;
+  const l = LESSONS.find(x => x["Lesson code"] === code);
+  if (!l) return;
+  aiCtx = { subject: l["Subject"], chapter: '', codes: [code] };
+  aiCtxRender();
+}
 function aiCtxSetSubject(v){ aiCtx = { subject: v, chapter: '', codes: [] }; aiCtxRender(); }
 function aiCtxSetChapter(v){ aiCtx.chapter = v; aiCtx.codes = []; aiCtxRender(); }
 function aiCtxToggle(code, on){
