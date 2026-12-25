@@ -5,7 +5,16 @@
 // ============================================================
 function renderMainTabs(){
   const extraTabs = EXTRA_TABS_BY_NHA[currentNha] || [];
-  const allTabs = [TAB_KETQUA, ...extraTabs];
+  let allTabs = [TAB_KETQUA, ...extraTabs];
+
+  // Chế độ "chỉ một tab" (?only=assistant): dùng khi nhảy từ màn quiz của con sang Trợ lý AI — ẩn thanh tab, chọn con, nút báo lỗi
+  const only = new URLSearchParams(window.location.search).get('only');
+  const onlyTab = only ? allTabs.find(t => t.key === only) : null;
+  if (onlyTab){
+    allTabs = [onlyTab];
+    const hide = e => { if (e) e.style.display = 'none'; };
+    hide(document.getElementById('mainTabs')); hide(document.getElementById('kidpicker')); hide(document.querySelector('.top .btn.danger'));
+  }
 
   const el = document.getElementById('mainTabs');
   el.innerHTML = allTabs.map((t, i) =>

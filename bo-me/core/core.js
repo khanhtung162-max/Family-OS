@@ -258,6 +258,7 @@ async function loadAll(){
     "Nhà " + currentNha + " · Cập nhật lúc " + new Date().toLocaleString('vi-VN');
 
   aiCtxRender();      // thanh chọn bài đang soạn của Trợ lý AI
+  if (typeof aiCtxFromUrl === 'function') aiCtxFromUrl();   // nhảy từ màn quiz của con: chọn sẵn bài (?lesson=<mã bài>)
   aiDriveRender();    // thanh Google Drive của Trợ lý AI
   aiLoadFromStorage(); // khôi phục hội thoại Trợ lý AI đã lưu trước đó cho đúng Nhà này (nếu có)
 
