@@ -54,44 +54,6 @@
     </div>
 
     </div><!-- /#trd-money-widgets -->
-    <div id="trd-price-bar" style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:14px;">
-      <label style="font-size:.85rem;color:var(--muted);" title="Để trống = giá trong phiên. Chỉ điền Phiên hiện tại = ghi bù giá chốt của phiên đó vào NAV daily (quên bấm sau 15h05). Điền cả hai ngày = tính chênh lệch giữa hai phiên cho Fund stock list">Phiên trước:
-        <input type="date" id="price-date-prev" style="
-          padding:4px 8px;border:1px solid var(--border);border-radius:6px;font-size:.85rem;
-          background:var(--card-bg);color:var(--fg);margin-left:4px;
-        ">
-      </label>
-      <label style="font-size:.85rem;color:var(--muted);">Phiên hiện tại:
-        <input type="date" id="price-date-curr" style="
-          padding:4px 8px;border:1px solid var(--border);border-radius:6px;font-size:.85rem;
-          background:var(--card-bg);color:var(--fg);margin-left:4px;
-        ">
-      </label>
-      <button id="btn-update-price" onclick="triggerPriceUpdate()" style="
-        padding:8px 18px;border:none;border-radius:8px;cursor:pointer;font-weight:600;font-size:.95rem;
-        background:var(--accent);color:#fff;display:inline-flex;align-items:center;gap:6px;
-      ">
-        <span id="btn-price-icon">⟳</span> Cập nhật giá CP
-      </button>
-      <button id="btn-fund-nav" onclick="triggerFundNav()" style="
-        padding:8px 18px;border:none;border-radius:8px;cursor:pointer;font-weight:600;font-size:.95rem;
-        background:var(--accent);color:#fff;display:inline-flex;align-items:center;gap:6px;
-      ">
-        <span>⟳</span> Lấy NAV quỹ
-      </button>
-      <input type="text" id="fund-backfill-code" placeholder="Mã quỹ (vd DCDS)" style="
-        padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:.85rem;width:130px;
-        background:var(--card-bg);color:var(--fg);text-transform:uppercase;
-      ">
-      <button id="btn-fund-backfill" onclick="triggerFundBackfill()" title="Dùng 2 ô ngày bên trái: Phiên trước = từ ngày, Phiên hiện tại = đến ngày. Chỉ điền ô trống." style="
-        padding:8px 18px;border:none;border-radius:8px;cursor:pointer;font-weight:600;font-size:.95rem;
-        background:var(--accent);color:#fff;display:inline-flex;align-items:center;gap:6px;
-      ">
-        <span>⟳</span> NAV quỹ theo ngày
-      </button>
-      <span id="price-update-status" style="font-size:.85rem;color:var(--muted);"></span>
-    </div>
-
     <!-- Macro Context — bối cảnh vĩ mô theo tháng (đọc tab "Context tháng" của Trading journal); chỉ để cân nhắc, không phải luật quyết định -->
     <div class="trd-subpanel" id="trd-panel-macro">
       <section class="trd-section">
@@ -326,6 +288,44 @@
 
     <!-- Quỹ mở — ước tính NAV + vị thế CCQ/ETF -->
     <div class="trd-subpanel" id="trd-panel-quymo">
+      <div id="trd-price-bar" style="display:flex;flex-wrap:wrap;align-items:center;gap:10px;margin-bottom:14px;">
+        <label style="font-size:.85rem;color:var(--muted);" title="Để trống = giá trong phiên. Chỉ điền Phiên hiện tại = ghi bù giá chốt của phiên đó vào NAV daily (quên bấm sau 15h05). Điền cả hai ngày = tính chênh lệch giữa hai phiên cho Fund stock list">Phiên trước:
+          <input type="date" id="price-date-prev" style="
+            padding:4px 8px;border:1px solid var(--line);border-radius:6px;font-size:.85rem;
+            background:var(--paper-raised);color:var(--ink);margin-left:4px;
+          ">
+        </label>
+        <label style="font-size:.85rem;color:var(--muted);">Phiên hiện tại:
+          <input type="date" id="price-date-curr" style="
+            padding:4px 8px;border:1px solid var(--line);border-radius:6px;font-size:.85rem;
+            background:var(--paper-raised);color:var(--ink);margin-left:4px;
+          ">
+        </label>
+        <button id="btn-update-price" onclick="triggerPriceUpdate()" style="
+          padding:8px 18px;border:none;border-radius:8px;cursor:pointer;font-weight:600;font-size:.95rem;
+          background:var(--moss);color:#fff;display:inline-flex;align-items:center;gap:6px;
+        ">
+          <span id="btn-price-icon">⟳</span> Cập nhật giá CP
+        </button>
+        <button id="btn-fund-nav" onclick="triggerFundNav()" style="
+          padding:8px 18px;border:none;border-radius:8px;cursor:pointer;font-weight:600;font-size:.95rem;
+          background:var(--moss);color:#fff;display:inline-flex;align-items:center;gap:6px;
+        ">
+          <span>⟳</span> Lấy NAV quỹ
+        </button>
+        <input type="text" id="fund-backfill-code" placeholder="Mã quỹ, vd DCDS" style="
+          padding:6px 8px;border:1px solid var(--line);border-radius:6px;font-size:.85rem;width:160px;
+          background:var(--paper-raised);color:var(--ink);
+        ">
+        <button id="btn-fund-backfill" onclick="triggerFundBackfill()" title="Dùng 2 ô ngày bên trái: Phiên trước = từ ngày, Phiên hiện tại = đến ngày. Chỉ điền ô trống." style="
+          padding:8px 18px;border:none;border-radius:8px;cursor:pointer;font-weight:600;font-size:.95rem;
+          background:var(--moss);color:#fff;display:inline-flex;align-items:center;gap:6px;
+        ">
+          <span>⟳</span> NAV quỹ theo ngày
+        </button>
+        <span id="price-update-status" style="font-size:.85rem;color:var(--muted);"></span>
+      </div>
+
       <section class="trd-section">
         <div class="sec-head">
           <h2>Ước tính NAV trong ngày</h2>
