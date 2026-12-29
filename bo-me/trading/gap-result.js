@@ -121,6 +121,16 @@ function navRefreshRun_(action, btnId, noteId, label, extra) {
 }
 function triggerStocksRefresh(ngay) { navRefreshRun_('refreshStocks', 'btn-update-price', 'price-update-status', ngay ? 'Đang ghi bù giá chốt phiên ' + ngay : 'Đang lấy giá cổ phiếu, VIC, VHM, ETF, VNI', ngay ? { ngay: ngay } : null); }
 function triggerFundNav() { navRefreshRun_('refreshFunds', 'btn-fund-nav', 'price-update-status', 'Đang lấy NAV các quỹ từ fmarket'); }
+// NAV 1 quỹ theo khoảng ngày (backfill): mã quỹ nhập tay; từ ngày = ô "Phiên trước", đến ngày = ô "Phiên hiện tại". Apps Script chỉ điền ô trống.
+function triggerFundBackfill() {
+  const note = document.getElementById('price-update-status');
+  const quy = (document.getElementById('fund-backfill-code').value || '').trim().toUpperCase();
+  const tu = document.getElementById('price-date-prev').value, den = document.getElementById('price-date-curr').value;
+  const loi = m => { note.style.color = 'var(--danger)'; note.textContent = m; };
+  if (!quy || !tu || !den) return loi('Nhập mã quỹ, ô "Phiên trước" (từ ngày) và ô "Phiên hiện tại" (đến ngày).');
+  if (tu > den) return loi('Từ ngày phải trước hoặc bằng đến ngày.');
+  navRefreshRun_('backfillFund', 'btn-fund-backfill', 'price-update-status', 'Đang lấy NAV ' + quy + ' từ ' + tu + ' đến ' + den, { quy: quy, tuNgay: tu, denNgay: den });
+}
 
 
 // ======================================================================

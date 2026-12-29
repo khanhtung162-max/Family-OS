@@ -79,6 +79,16 @@
       ">
         <span>⟳</span> Lấy NAV quỹ
       </button>
+      <input type="text" id="fund-backfill-code" placeholder="Mã quỹ (vd DCDS)" style="
+        padding:6px 8px;border:1px solid var(--border);border-radius:6px;font-size:.85rem;width:130px;
+        background:var(--card-bg);color:var(--fg);text-transform:uppercase;
+      ">
+      <button id="btn-fund-backfill" onclick="triggerFundBackfill()" title="Dùng 2 ô ngày bên trái: Phiên trước = từ ngày, Phiên hiện tại = đến ngày. Chỉ điền ô trống." style="
+        padding:8px 18px;border:none;border-radius:8px;cursor:pointer;font-weight:600;font-size:.95rem;
+        background:var(--accent);color:#fff;display:inline-flex;align-items:center;gap:6px;
+      ">
+        <span>⟳</span> NAV quỹ theo ngày
+      </button>
       <span id="price-update-status" style="font-size:.85rem;color:var(--muted);"></span>
     </div>
 
